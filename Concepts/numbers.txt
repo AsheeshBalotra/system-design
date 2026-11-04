@@ -1,0 +1,188 @@
+═══════════════════════════════════════════════════════════════════════════════════
+                    NUMBERS & CAPACITY ESTIMATION — REVISION NOTES
+═══════════════════════════════════════════════════════════════════════════════════
+Purpose: back-of-envelope math for system design. Memorize orders of magnitude,
+         not exact specs. Flow: load → QPS → storage/bw/cache → ÷ per-unit → check.
+
+📚 TABLE OF CONTENTS
+  1.  Number scale (zeros)
+  2.  Data sizes
+  3.  Typical field sizes (bytes per record)
+  4.  Time / peak constants (+ how base62 works)
+  5.  Per-resource capacity (what ONE unit handles)
+  6.  Estimation recipe (in order) 🌟🌟
+  7.  The two formulas that tie it together (Little's Law, utilization)
+  8.  Latency numbers 🌟🌟
+  9.  Decision rules (load → architecture) 🌟
+  10. Worked example (bit.ly style)
+
+
+───────────────────────────────────────────────────────────────────────────────────
+1. NUMBER SCALE (zeros)
+───────────────────────────────────────────────────────────────────────────────────
+  ┌──────────┬───────────────────┬───────┬──────────┐
+  │ Name     │ Number            │ Power │ Zeros    │
+  ├──────────┼───────────────────┼───────┼──────────┤
+  │ Thousand │ 1,000             │ 10^3  │ 3 zeros  │
+  │ Million  │ 1,000,000         │ 10^6  │ 6 zeros  │
+  │ Billion  │ 1,000,000,000     │ 10^9  │ 9 zeros  │
+  │ Trillion │ 1,000,000,000,000 │ 10^12 │ 12 zeros │
+  └──────────┴───────────────────┴───────┴──────────┘
+
+  Pattern: each step up = +3 zeros (×1000).  Million→Billion→Trillion = 6→9→12.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+2. DATA SIZES
+───────────────────────────────────────────────────────────────────────────────────
+  bit             = smallest unit (0 or 1)
+  byte            = 8 bits
+  1 char          = 1 byte        (ASCII; UTF-8 = 1–4 B, use 1 B for estimation)
+  string          = N chars ≈ N bytes
+  KB (kilobyte)   = 1,000 bytes   = 10^3 B
+  MB (megabyte)   = 1,000 KB      = 10^6 B
+  GB (gigabyte)   = 1,000 MB      = 10^9 B
+  TB (terabyte)   = 1,000 GB      = 10^12 B
+  PB (petabyte)   = 1,000 TB      = 10^15 B
+
+  NOTE: technically 1 KB = 1024 B, but use 1000 for back-of-envelope (clean 10^x).
+
+
+───────────────────────────────────────────────────────────────────────────────────
+3. TYPICAL FIELD SIZES (for "bytes per record")
+───────────────────────────────────────────────────────────────────────────────────
+  int               = 4 bytes
+  long / timestamp  = 8 bytes
+  UUID              = 16 bytes (or 36 chars if stored as string)
+  1 DB row + metadata ≈ 0.5–1 KB     ← good default per-record estimate
+  short URL code    = 7 bytes
+  
+
+
+───────────────────────────────────────────────────────────────────────────────────
+4. TIME / PEAK CONSTANTS
+───────────────────────────────────────────────────────────────────────────────────
+  1 day  ≈ 86,400 s ≈ 10^5 s        → per-day ÷ 100,000 = per-second
+  Peak   ≈ 2 × average
+  base62^7 ≈ 3.5 trillion           (short codes / IDs)
+
+  🤔 Q: What does base62^7 actually mean?
+  💡 A: "Base62" describes the alphabet — how many distinct symbols each character position can be. Base62 uses:
+      0–9  (10 digits)  +  a–z  (26 lowercase)  +  A–Z  (26 uppercase)  =  62 symbols
+      The "^7" is the length — 7 character positions.
+      Each of the 7 positions can independently be any of the 62 symbols, so the total number of unique strings is:
+      62 × 62 × 62 × 62 × 62 × 62 × 62  =  62^7  ≈  3.5 trillion unique codes
+      Eg: 3,009 ("three thousand nine") in both bases.
+  
+  Base10:
+    3009  =  3×10³ + 0×10² + 0×10¹ + 9×10⁰
+          =  3000  +   0    +   0   +   9
+          =  3009
+
+  Base62:
+    0–9  → values  0–9
+    a–z  → values 10–35
+    A–Z  → values 36–61
+
+    Convert by repeated division by 62 (collect remainders)
+      3009 ÷ 62 = 48  remainder 33
+      48 ÷ 62 =  0  remainder 48
+    
+    Read the remainders bottom-up: 48, 33.
+    
+    Now map each value to its symbol:
+    48 → 'M'   (A=36, so 36+12 = 48 → M)
+    33 → 'x'   (a=10, so 10+23 = 33 → x)
+    
+    → 3009 in base62 = "Mx"
+    
+    Verify (decode it back)
+    "Mx" = M×62¹ + x×62⁰
+         = 48×62 + 33×1
+         = 2976  + 33
+         = 3009   ✓
+───────────────────────────────────────────────────────────────────────────────────
+5. PER-RESOURCE CAPACITY (what ONE unit handles) — size against this
+───────────────────────────────────────────────────────────────────────────────────
+  App instance (4–8 vCPU):  ~5k–10k RPS  (simple / cache-backed)
+                            ~hundreds RPS (CPU-heavy)
+                            network up to 10–25 Gbps on larger sizes
+  Redis node:               ~100k ops/sec,  <1 ms latency,  up to ~hundreds of GB RAM
+  SQL primary (Postgres):   ~few thousand writes/sec
+                            reads scale via 5–15 read replicas
+  DynamoDB:                 ~infinite if keys well-spread; single-digit ms
+                            3,000 RCU / 1,000 WCU per partition (hot-partition limit)
+                            RCU = 4 KB read/s   |   WCU = 1 KB write/s
+
+
+───────────────────────────────────────────────────────────────────────────────────
+6. ESTIMATION RECIPE (in order) 🌟🌟
+───────────────────────────────────────────────────────────────────────────────────
+  1. QPS            writes/sec = daily writes ÷ 10^5 ; reads/sec = writes × ratio
+  2. Peak QPS       × 2
+  3. Storage        records × bytes/record × retention(years)
+  4. Bandwidth      QPS × response size (bytes)
+  5. Cache hot set  20% of distinct daily items × bytes/item   (80/20 rule)
+  6. # instances    peak RPS ÷ per-instance RPS, then +N for redundancy/headroom
+  7. DB decision    writes > one primary? → SHARD.  high reads? → CACHE + REPLICAS
+  8. Sanity check   keep every tier < ~70% utilization; autoscale before the knee
+
+
+───────────────────────────────────────────────────────────────────────────────────
+7. THE TWO FORMULAS THAT TIE IT TOGETHER
+───────────────────────────────────────────────────────────────────────────────────
+  Little's Law:   concurrent in flight = throughput (RPS) × latency (sec)
+                  → low latency = few connections
+                  → high latency = connection-pool exhaustion
+        e.g. 100k RPS × 1 ms   = 100 in flight    ✅ easy
+             100k RPS × 100 ms = 10,000 in flight ❌ disaster
+
+  Utilization:    latency stays flat until ~70–80% load, then explodes (the "knee")
+                  → always leave headroom, never run at 100%
+
+
+───────────────────────────────────────────────────────────────────────────────────
+8. LATENCY NUMBERS (order of magnitude) 🌟🌟
+───────────────────────────────────────────────────────────────────────────────────
+  ┌────────────────────────────┬─────────────┐
+  │ Operation                  │ Latency     │
+  ├────────────────────────────┼─────────────┤
+  │ Memory reference           │ ~100 ns     │
+  │ SSD random read            │ ~100 µs     │
+  │ Round trip same datacenter │ ~0.5 ms     │
+  │ Redis GET                  │ <1 ms       │
+  │ Indexed DB query           │ ~1–10 ms    │
+  │ Disk seek (HDD)            │ ~10 ms      │
+  │ Cross-continent RTT        │ ~100–150 ms │
+  └────────────────────────────┴─────────────┘
+
+  Hierarchy: memory ≪ SSD ≪ network ≪ disk seek ≪ cross-region
+             (this justifies EVERY caching decision)
+  Report p99, not average. Tail latency = what users feel + what causes timeouts.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+9. DECISION RULES (load → architecture) 🌟
+───────────────────────────────────────────────────────────────────────────────────
+  Reads ≫ writes (e.g. 100:1)   → cache-first; CDN for static; DB barely touched
+  Writes > 1 primary can take   → shard (hash key); replicate each shard
+  Data > 1 machine (~TBs)       → shard (mandatory, not optional)
+  Need fast reads at scale      → cache (Redis) + read replicas
+  Need write scale + HA         → shard + leader-follower per shard
+  Latency-sensitive globally    → edge/CDN + regional replicas
+
+
+───────────────────────────────────────────────────────────────────────────────────
+10. WORKED EXAMPLE (bit.ly style — fill-in-the-blanks)
+───────────────────────────────────────────────────────────────────────────────────
+  Given:   100M writes/day, 100:1 read:write, 500 B/record, 5-yr retention
+
+  Writes:    100M / 10^5            = 1k/s     → peak ~2k/s
+  Reads:     1k × 100               = 100k/s   → peak ~200k/s
+  Storage:   100M × 365 × 5 × 500B  ≈ 91 TB    → must SHARD
+  Cache:     ~20M hot × 500B        ≈ 10 GB    → 1 Redis node
+  Instances: 200k ÷ ~8k             ≈ 25 + headroom → behind ALB + autoscale
+  DB:        1k writes/s → 1 primary ok (shard for peak); reads → cache + replicas
+  Code len:  62^7 ≈ 3.5T  >  182B total URLs  → 7-char base62 code
+
+═══════════════════════════════════════════════════════════════════════════════════

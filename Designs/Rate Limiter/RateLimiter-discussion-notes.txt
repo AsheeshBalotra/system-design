@@ -1,0 +1,122 @@
+═══════════════════════════════════════════════════════════════════════════════════
+                    RATE LIMITER — DESIGN DISCUSSION NOTES
+═══════════════════════════════════════════════════════════════════════════════════
+Everything discussed beyond the diagram/algorithms — the reasoning, open
+decisions, and corrections from working through this design.
+
+───────────────────────────────────────────────────────────────────────────────────
+1. WHAT IS A RATE LIMITER — THE PROBLEM STATEMENT
+───────────────────────────────────────────────────────────────────────────────────
+  Controls how many requests a client is allowed to make within a time window,
+  rejecting/delaying requests once exceeded.
+    Client sends requests -> Rate Limiter checks: exceeded quota?
+      NO  -> passes through normally
+      YES -> REJECTED (HTTP 429) or queued/delayed
+
+  WHY IT EXISTS: abuse/DoS protection, fair usage/quota enforcement (tiered
+  plans), protecting downstream dependencies with their OWN limits, cost
+  control (pay-per-request downstream services).
+
+  THE CORE HARD QUESTION: given MANY app servers handling traffic for the
+  SAME client, how do they all agree on "how many requests has this client
+  made so far" WITHOUT each server keeping its own separate, inconsistent
+  count? This is the central problem — the ALGORITHM defines HOW you count;
+  DISTRIBUTED COORDINATION defines WHERE that count lives so every server
+  sees the same number.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+2. KEY SCOPING — clientID ALONE vs clientID + ENDPOINT
+───────────────────────────────────────────────────────────────────────────────────
+  Per-client-only: one shared bucket for the WHOLE client, across every endpoint.
+  Per-client-per-endpoint: EACH endpoint gets its own independent bucket for
+  that client.
+
+  WHY PER-ENDPOINT IS USUALLY RIGHT: different endpoints have wildly different
+  cost/abuse risk. /search is cheap; /checkout hits a payment gateway and
+  needs a stricter limit; /admin/delete-account needs an extremely tight
+  limit regardless of general traffic. ONE shared counter per client means a
+  client hammering /search could exhaust their WHOLE quota and get wrongly
+  blocked from /checkout too, even though /checkout was never abused.
+
+  MY REQUIREMENT TEXT SAYS: "User should not be able to hit AN ENDPOINT more
+  than X times/minute" -> explicitly scoped PER ENDPOINT -> key must be
+  clientID + endpoint, NOT clientID alone.
+
+  REAL SYSTEMS OFTEN LAYER MULTIPLE LIMITS SIMULTANEOUSLY (independent checks,
+  not merged into one number):
+    - per-client-per-endpoint (what my requirement needs)
+    - ALSO often per-client-global (broader abuse ceiling across all endpoints)
+    - ALSO often per-IP (catches abuse from unauthenticated/anonymous traffic
+      where there's no stable client ID yet)
+  A request can be rejected if it violates ANY of these.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+3. WHY MULTIPLE RATE LIMITER SERVICE INSTANCES ARE THE DEFAULT ASSUMPTION
+───────────────────────────────────────────────────────────────────────────────────
+  ANY real production API needs more than one server to handle traffic volume
+  — a Rate Limiter Service is no different: many identical instances behind
+  a load balancer, same as app servers in every other design so far.
+
+  WHY A NAIVE LOCAL-COUNTER DESIGN BREAKS:
+    If each instance kept its OWN in-memory counter:
+      Client's limit: 100/min. Client sends 300 requests, spread across 3
+      instances (~100 each). EACH instance independently sees only its own
+      100 and thinks the client is within limit — NONE catch that the client
+      actually made 300 (3x over), because counts were never shared.
+    Same shape of problem as WhatsApp's connection registry and the cache
+    stampede's distributed lock — a LOCAL mechanism only coordinates within
+    one process; need something ALL instances can see.
+
+  THE FIX — shared, ATOMIC Redis counter:
+    Redis INCR is ATOMIC (single-threaded Redis) — even if 3 instances get a
+    request from the same client at the EXACT same millisecond, each INCR is
+    processed SEQUENTIALLY by Redis. No race window where two instances both
+    read "count = 99" and both think they're the 100th allowed request.
+    THIS is exactly why a distributed LOCK is NOT required here (unlike the
+    cache stampede scenario) — a single atomic INCR/DECR command IS the
+    coordination mechanism; nothing extra needed on top.
+    CAVEAT: this reasoning ONLY holds if the actual operation is a single
+    atomic Redis command (INCR/DECR). If implemented as "GET the value, check
+    it in app code, THEN write" (read-then-write across 2 separate calls),
+    the race condition RETURNS — always confirm it's ONE atomic command.
+
+  THIS IS THE #1 MOST-TESTED PART of this design category — an interviewer
+  will often deliberately ask "what if you have 10 instances, walk me
+  through exactly how they agree on the count."
+
+
+───────────────────────────────────────────────────────────────────────────────────
+4. REDIS-DOWN BEHAVIOR — FAIL OPEN vs FAIL CLOSED (still an OPEN decision)
+───────────────────────────────────────────────────────────────────────────────────
+  My NFR states: "prefer consistency over availability" -> in CAP terms, this
+  implies: if you can't guarantee a consistent answer, REFUSE to serve rather
+  than risk letting an over-limit request through = FAIL CLOSED.
+
+  BUT: "the whole Redis cluster failing is rare, so we accept losing rate-
+  limiting during that window" is actually an AVAILABILITY-FAVORING choice in
+  disguise — choosing to keep the system functioning (unenforced) rather than
+  blocking everything.
+
+  THIS ISN'T NECESSARILY WRONG — most real systems actually FAIL OPEN on rate
+  limiters specifically, since blocking ALL traffic due to a rate-limiter
+  outage is often worse than temporarily under-enforcing limits. But it
+  SHOULD be stated as a DELIBERATE, EXPLICIT decision, not left implicit:
+  "we accept a brief availability-over-consistency exception specifically
+  during total Redis cluster failure, since fail-closed would take down the
+  entire API for an unrelated component's outage." Naming the tradeoff
+  explicitly is stronger than leaving it unstated.
+
+  STATUS: not yet explicitly decided/documented in the diagram.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+7. OPEN ITEMS STILL PENDING (as of last review)
+───────────────────────────────────────────────────────────────────────────────────
+  - Redis-down fail-open/fail-closed: not yet explicitly decided (Section 4)
+  - IP address field: not yet removed or justified
+  - Algorithm: deliberately staying with FIXED WINDOW (see
+    RateLimiter-algorithms.txt) — boundary-burst tradeoff consciously accepted,
+    not an oversight
+═══════════════════════════════════════════════════════════════════════════════════

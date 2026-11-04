@@ -1,0 +1,179 @@
+═══════════════════════════════════════════════════════════════════════════════════
+                          RATE LIMITER — ALGORITHMS
+═══════════════════════════════════════════════════════════════════════════════════
+
+───────────────────────────────────────────────────────────────────────────────────
+1. FIXED WINDOW COUNTER
+───────────────────────────────────────────────────────────────────────────────────
+  HOW IT WORKS: divide time into fixed-size windows (e.g. every 1-minute block:
+  12:00:00-12:01:00, 12:01:00-12:02:00). Count requests within the CURRENT
+  window; reset to zero when the window ends.
+
+    Window: 12:00:00 - 12:01:00, limit = 100
+    Requests increment: 1, 2, 3... up to 100
+    101st request in this window -> REJECTED
+    At 12:01:00, counter resets to 0, cycle repeats
+
+  HOW WINDOW_ID IS ACTUALLY CALCULATED (the formula, not just the concept):
+    window_id = floor(current_timestamp / window_size_seconds)
+
+    window_size = 60s
+    t = 12:00:35 (unix ts ~1726650035) -> 1726650035 // 60 = 28777500 -> window_id
+    t = 12:00:58 (unix ts ~1726650058) -> 1726650058 // 60 = 28777500 -> SAME window_id
+    t = 12:01:02 (unix ts ~1726650062) -> 1726650062 // 60 = 28777501 -> NEW window_id
+
+    KEY INSIGHT: no window is ever explicitly "created" — the window_id is
+    just an integer derived from the current timestamp via floor division.
+    The moment the clock crosses a multiple of window_size, the FORMULA
+    itself produces a different integer -> that IS the new window. The
+    counter reset is a side effect of the key changing (a fresh key starts
+    at 0), not a separate reset step.
+
+    REDIS KEY THIS MAPS TO:
+      key = "rate_limit:{client_id}:{window_id}"
+      INCR key            -> atomically increments AND returns the new count
+      EXPIRE key window_size   -> only set on the FIRST increment (count==1),
+                                   so the key self-deletes once its window has
+                                   fully passed, anchored to when the window
+                                   STARTED (not extended on every request)
+
+
+  KNOWN FLAW — the BOUNDARY-BURST problem:
+    A client can send 100 requests at 12:00:59 (last second of one window)
+    AND another 100 requests at 12:01:00 (first second of the next window)
+    = 200 requests in ~1 second, while technically respecting "100/window" in
+    EACH window individually — wildly bursts past the INTENDED rate.
+
+  Pros: simplest to implement, low memory (ONE counter per key).
+  Cons: allows the boundary-burst behavior above.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+2. SLIDING WINDOW LOG
+───────────────────────────────────────────────────────────────────────────────────
+  HOW IT WORKS: instead of a counter, store the ACTUAL TIMESTAMP of every
+  request for a given key. On each new request, remove timestamps older than
+  the window size, then check if the remaining count is under the limit.
+
+    Key: user123:/checkout, limit = 100/minute
+    Store: [12:00:05, 12:00:12, 12:00:45, ...] (a list of timestamps)
+
+    New request at 12:01:10:
+      1. Remove all timestamps older than 12:00:10 (outside trailing 60s window)
+      2. Count what's left
+      3. count < 100 -> ALLOW, add this new timestamp
+         count >= 100 -> REJECT
+
+  Pros: PERFECTLY accurate — no boundary-burst problem at all, since the
+  window is always a true rolling 60 seconds relative to NOW, not aligned to
+  clock boundaries.
+  Cons: much higher memory cost — storing a timestamp PER REQUEST, not a
+  single counter, for every active key. Expensive fast at high volume.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+3. SLIDING WINDOW COUNTER (the practical middle ground)
+───────────────────────────────────────────────────────────────────────────────────
+  HOW IT WORKS: a hybrid — keep counters for the CURRENT and PREVIOUS fixed
+  window, then calculate a WEIGHTED ESTIMATE of the "true" sliding window
+  count based on how far into the current window you are.
+
+    Previous window (12:00:00-12:01:00): count = 80
+    Current window (12:01:00-12:02:00): count = 30 so far
+    Now = 12:01:15 (15 seconds, or 25%, into the current window)
+
+    Estimated sliding-window count =
+      (previous_window_count x (1 - 0.25)) + current_window_count
+      = (80 x 0.75) + 30
+      = 60 + 30 = 90
+
+    If 90 < limit (100) -> ALLOW
+
+  Pros: much cheaper than storing every timestamp (just 2 counters per key,
+  not a list), while approximating the sliding window closely enough to
+  eliminate MOST of the boundary-burst problem.
+  Cons: it's an APPROXIMATION, not perfectly exact — a reasonable, deliberate
+  tradeoff most production systems accept.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+4. TOKEN BUCKET
+───────────────────────────────────────────────────────────────────────────────────
+  HOW IT WORKS: each client has a "bucket" holding up to N tokens. Tokens
+  REFILL at a steady rate (e.g. 1 token every 0.6 sec, for a 100/minute
+  limit). Each request consumes 1 token; empty bucket -> request rejected.
+
+    Bucket capacity: 100 tokens, refill rate: ~1.67 tokens/sec (100/60)
+
+    Client makes a burst of 100 requests instantly -> ALL allowed
+      (bucket had 100 tokens, all consumed)
+    Bucket now empty -> next request REJECTED until tokens refill
+    Tokens trickle back in over time -> client can make more requests
+      as tokens accumulate
+
+  KEY DISTINGUISHING FEATURE: explicitly ALLOWS BURSTS up to bucket capacity,
+  as long as the AVERAGE rate over time stays within the refill rate — a
+  DELIBERATE design choice (not a flaw), useful when occasional bursts are
+  fine as long as sustained abuse isn't (e.g. a page load firing 10 API
+  calls at once shouldn't be punished even if overall usage is well within
+  limits).
+
+  Pros: naturally smooths traffic while permitting legitimate bursts.
+  Cons: slightly more complex to implement/reason about than fixed window.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+5. LEAKY BUCKET
+───────────────────────────────────────────────────────────────────────────────────
+  HOW IT WORKS: similar concept to token bucket, but framed as a QUEUE —
+  requests are added to a fixed-size queue ("bucket"), processed ("leaked
+  out") at a CONSTANT rate. Queue full -> new requests rejected.
+
+  KEY DIFFERENCE FROM TOKEN BUCKET: enforces a strictly SMOOTH, CONSTANT
+  output rate — does NOT allow bursts the way token bucket does. Even if the
+  bucket has room, requests only get processed at the fixed leak rate. Token
+  bucket allows instant bursts up to capacity; leaky bucket smooths
+  everything out evenly regardless of input burstiness.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+SUMMARY TABLE
+───────────────────────────────────────────────────────────────────────────────────
+  ┌─────────────────────────┬────────────────────────┬──────────────┬───────────────────┬────────────┐
+  │ Algorithm               │ Allows bursts?         │ Memory cost   │ Accuracy           │ Complexity │
+  ├─────────────────────────┼────────────────────────┼──────────────┼───────────────────┼────────────┤
+  │ Fixed Window            │ Yes (at boundaries —   │ Very low      │ Low (boundary bug) │ Simplest   │
+  │                         │ a flaw)                │ (1 counter)   │                    │            │
+  ├─────────────────────────┼────────────────────────┼──────────────┼───────────────────┼────────────┤
+  │ Sliding Window Log      │ No                     │ High (list of │ Perfect            │ Moderate   │
+  │                         │                        │ timestamps)   │                    │            │
+  ├─────────────────────────┼────────────────────────┼──────────────┼───────────────────┼────────────┤
+  │ Sliding Window Counter  │ Minimal                │ Low (2        │ Good approximation │ Moderate   │
+  │                         │                        │ counters)     │                    │            │
+  ├─────────────────────────┼────────────────────────┼──────────────┼───────────────────┼────────────┤
+  │ Token Bucket            │ Yes (deliberately, up  │ Low           │ Good               │ Moderate   │
+  │                         │ to capacity)           │               │                    │            │
+  ├─────────────────────────┼────────────────────────┼──────────────┼───────────────────┼────────────┤
+  │ Leaky Bucket            │ No (strictly smooths)  │ Low           │ Good               │ Moderate   │
+  └─────────────────────────┴────────────────────────┴──────────────┴───────────────────┴────────────┘
+
+
+───────────────────────────────────────────────────────────────────────────────────
+WHICH ONE IS "INDUSTRY STANDARD"?
+───────────────────────────────────────────────────────────────────────────────────
+  No single universal answer — depends on the requirement:
+    - FIXED WINDOW common when simplicity matters more than perfect precision
+      (what MY current design uses).
+    - TOKEN BUCKET very widely used in practice (AWS API Gateway, many CDNs)
+      specifically because it gracefully handles legitimate bursty traffic
+      without punishing normal usage patterns.
+    - SLIDING WINDOW COUNTER common choice when better accuracy than fixed
+      window is needed but sliding-window-log's memory cost is too high.
+
+  MY DECISION: sticking with FIXED WINDOW.
+  Interview-ready framing of this choice: "I chose fixed window for
+  simplicity and low memory cost, accepting the known boundary-burst edge
+  case as a tradeoff — a sliding window counter would fix that at the cost
+  of tracking two counters instead of one." Naming the tradeoff explicitly
+  turns "didn't think about it" into "deliberate engineering choice."
+═══════════════════════════════════════════════════════════════════════════════════

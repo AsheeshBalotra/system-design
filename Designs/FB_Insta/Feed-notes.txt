@@ -1,0 +1,481 @@
+INSTAGRAM SYSTEM DESIGN — DB SIZING, SHARDING & REPLICATION NOTES
+====================================================================
+
+CONSTRAINTS
+-----------
+- 500M DAU
+- Avg user: 200 followers, 200 following (regular accounts)
+- 10 posts/user (lifetime, not per day)
+- Avg 20 comments/post
+- Celebrity threshold: 10,000+ followers -> pull-only (fan-out-on-read)
+- Regular accounts (<=10K followers) -> fan-out-on-write (push to follower feeds)
+
+
+1. TABLE STRUCTURE
+-------------------
+Users
+  user_id (8B), username (30B), email (50B), password_hash (60B),
+  bio (150B), profile_pic_url (100B), created_at (8B),
+  follower_count (4B), following_count (4B)
+  -> row size ~450B
+
+Posts
+  post_id (8B), user_id (8B), media_url (150B), caption (300B),
+  created_at (8B), like_count (4B), comment_count (4B)
+  -> row size ~500B
+
+Followers (edge table)
+  follower_id (8B), followee_id (8B), created_at (8B)
+  -> row size ~30B
+
+Comments
+  comment_id (8B), post_id (8B), user_id (8B), text (200B), created_at (8B)
+  -> row size ~250B
+
+Feed / Timeline (implied by precomputed feeds)
+  user_id (reader), post_id, created_at
+  -> populated by fan-out-on-write job for regular accounts only
+
+
+2. SIZE CALCULATIONS
+---------------------
+Users:      500M rows        x 450B  = ~225 GB
+Posts:      500M x 10 = 5B   x 500B  = ~2.5 TB
+Followers:  500M x 200 = 100B x 30B  = ~3 TB
+Comments:   5B x 20 = 100B   x 250B  = ~25 TB
+
+TOTAL ≈ 30.7 TB  (Comments dominates storage — ~80% of total)
+
+Takeaway: Comments is the storage hog -> needs independent scaling
+strategy (own shard cluster, possibly NoSQL/wide-column store since
+access pattern is simple: fetch comments by post_id, no joins needed).
+
+
+3. SHARD KEYS (per table)
+--------------------------
+Users      -> shard by user_id
+             Reason: uniform lookup pattern (auth/profile), no hotspot skew.
+
+Posts      -> shard by user_id (NOT post_id)
+             Reason: co-locates a user's posts for profile page +
+             celebrity pull-reads. Sharding by post_id would force
+             scatter-gather for "get all posts by user X".
+
+Followers  -> shard by followee_id (NOT follower_id)
+             Reason: fan-out-on-write's hottest query is "get all
+             followers of X" (to push new post to their feeds).
+             Tradeoff: "who do I follow" becomes scatter-gather, but
+             that's a rarer/cheaper query than the fan-out trigger.
+             Celebrity skew: millions of followers for one followee_id
+             could hot-spot a shard — mitigated by the fact celebrities
+             are pull-only, so this hot data is never touched by the
+             write-heavy fan-out job anyway.
+
+Comments   -> shard by post_id
+             Reason: co-locates all comments for a post (dominant read:
+             "load comments for post X"). Watch for viral-post skew as
+             an edge case (one post's comments overload one shard).
+
+Feed       -> shard by user_id (the reader, not the author)
+             Reason: each user's timeline must be read as one fast
+             single-shard query. Fan-out writes (up to 200 per post)
+             naturally spread across many different shards since
+             followers are distributed.
+
+
+4. SHARDING vs REPLICATION — WHEN TO USE WHICH
+------------------------------------------------
+Two SEPARATE problems, don't conflate them:
+  - Sharding    -> solves STORAGE capacity + WRITE throughput
+                   (splits data across machines, each shard unique)
+  - Replication -> solves READ throughput + AVAILABILITY
+                   (duplicates a shard's data, no split)
+
+Deciding if size needs sharding (rough single-machine anchors):
+  < 100 GB        -> trivially fits one machine, no sharding needed
+  100 GB – 1 TB   -> still fine on one big instance (may fit in RAM)
+  1 TB – 5 TB      -> getting large; backups/I0 start to strain
+  > 5–10 TB        -> should shard (Users/Posts/Followers borderline,
+                      Comments clearly over this line)
+
+Deciding if QPS needs sharding/replicas (the OFTEN MORE IMPORTANT factor):
+  - Estimate peak QPS: DAU x sessions/day x reads/session x peak multiplier
+  - Single primary DB typically tops out ~low tens of thousands QPS
+  - If estimated peak QPS >> single-node ceiling -> shard and/or replicate,
+    driven by THROUGHPUT, not raw storage size.
+
+  Example: Users table is only 225GB (fits on one box) but 500M DAU
+  auth/profile reads generate huge QPS -> replicas needed for throughput,
+  NOT because of storage size.
+
+
+5. REPLICA STRATEGY (per table)
+---------------------------------
+Feed        -> read replicas, heavily
+              Read:write ratio extremely skewed to reads (every app open
+              reads feed; writes only on post-creation fan-out).
+
+Posts       -> read replicas, especially important
+              Celebrity pull-on-read model means every follower's feed
+              load = a LIVE read against that celebrity's post row.
+              Viral celebrity post -> massive concurrent read spikes.
+              This is a direct consequence of the pull-model design.
+
+Comments    -> read replicas
+              Classic high-read/low-write (viewers >> commenters).
+
+Followers   -> read replicas, but lower priority
+              Celebrity "who follows me" query never hits fan-out path
+              (celebrities are pull-only) -> less replica pressure here
+              than you'd expect given the table's size.
+
+Users       -> replicas mainly for AVAILABILITY, not scale
+              225GB is small, load is modest vs Feed/Posts — still
+              replicate for failover (auth can't go down), but lower
+              scaling urgency than the read-heavy tables above.
+
+
+
+====================================================================
+7. FEED COMPUTATION — PUSH vs PULL, AND THE CELEBRITY HOT-KEY PROBLEM
+====================================================================
+
+THE CORE PROBLEM
+-----------------
+Two ways to build a user's home feed:
+
+  PULL (fan-out-on-read): compute the feed at READ time — fetch recent
+    posts from everyone the user follows, merge by timestamp, return.
+    Problem: if a user follows 1,000 accounts, EVERY feed load means
+    querying/merging across 1,000 different authors. Expensive, and
+    repeated on every single app open.
+
+  PUSH (fan-out-on-write): compute the feed at WRITE time — when someone
+    posts, proactively write that post_id into every follower's
+    precomputed feed. Reads become a single fast lookup.
+    Problem: a celebrity with 50M-100M followers means 50M-100M
+    individual writes PER POST. This is the "celebrity problem."
+
+NEITHER ALONE WORKS AT SCALE -> hybrid design (already reflected in the
+Celebrity threshold constraint at the top of this file: >=10K followers
+-> pull-only, <10K -> push).
+
+
+TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
+------------------------------------------------------------------
+  "Fan-out" = one thing spreading to many (one post -> many followers'
+  feeds). "-on-write" / "-on-read" names WHEN that spreading happens;
+  "push" / "pull" names WHO initiates it. Same two designs, two angles:
+
+    PUSH = fan-out-on-WRITE
+      -> spreading happens AT POST-CREATION time (a WRITE operation)
+      -> system proactively PUSHES the post_id into every follower's
+         feed cache right away, whether they're online or not
+
+    PULL = fan-out-on-READ
+      -> spreading happens AT FEED-LOAD time (a READ operation)
+      -> nothing happens when the celebrity posts; the follower
+         PULLS (fetches) the celebrity's posts themselves, on demand,
+         the moment they open their feed
+
+  Mnemonic: PUSH = a notification shoved to you proactively (write
+  triggers it). PULL = walking to your mailbox and fetching what's
+  there yourself (read triggers it).
+
+  IMPORTANT SCOPING: fan-out-on-read only kicks in for the CELEBRITY
+  accounts a user follows, not their regular follows. Every feed load
+  does BOTH at once, split by source: regular follows are already
+  resolved from the precomputed (push-built) cache -> zero extra work;
+  only the small number of celebrities followed trigger a live pull
+  right now. If a user follows 0 celebrities, no pull work happens at
+  all for their feed.
+
+
+7.1 PUSH PATH — STEP BY STEP (regular accounts, <10K followers)
+------------------------------------------------------------------
+
+  1. User posts -> Post Service writes post to Posts table (source of truth)
+  2. Check follower_count(author) against threshold
+       -> read a maintained counter field, NEVER a live COUNT query
+          (counter incremented/decremented on every follow/unfollow event)
+  3. Regular account -> publish event to a queue (Kafka/SQS):
+       { "event": "new_post", "post_id": "p123", "author_id": "u456" }
+  4. Fan-out Worker(s) consume the event:
+       a. Fetch follower list PAGINATED (e.g. batches of 1000), NOT all
+          at once — avoids one giant query and lets writes parallelize
+       b. For each batch, PIPELINE the writes into Redis:
+            LPUSH feed:u_<follower_id> p123   (batched, not 1-by-1)
+          Pipelining = batch many commands into ONE network round trip.
+          WHY THIS MATTERS: sending 10,000 individual commands one at a
+          time costs ~0.5ms same-DC RTT EACH -> 10,000 x 0.5ms = 5 sec
+          of pure network overhead alone, dwarfing Redis's actual
+          processing time. Pipelining collapses this to near Redis's
+          raw throughput ceiling instead.
+       c. Trim each feed to a max length so it doesn't grow unbounded:
+            LTRIM feed:u_<follower_id> 0 999   (keep latest ~1000 entries)
+  5. Parallelize across multiple workers: e.g. 10K followers / 10 workers
+     = 1000 followers/worker, each pipelines its batch concurrently ->
+     wall-clock time is a fraction of doing it serially.
+
+  KEY TAKEAWAY: fan-out cost for regular accounts is bounded and cheap
+  specifically BECAUSE of (a) pagination avoiding one massive query,
+  (b) pipelining avoiding per-write network RTT overhead, and
+  (c) parallel workers dividing the batch across many pipelines at once.
+
+
+7.2 WHY PULL FOR CELEBRITIES (no fan-out on write at all)
+------------------------------------------------------------------
+
+  When a celebrity posts:
+    -> post is written ONCE to their own posts cache/row. That's it.
+    -> NO fan-out job triggered, NOTHING written into any follower's feed.
+
+  At READ time, every follower's feed load does this instead:
+    1. Fetch their PRECOMPUTED feed (built via push, from regular
+       accounts they follow) — one fast Redis lookup.
+    2. Separately check the user's (usually SHORT) list of celebrity
+       accounts they follow.
+    3. For each celebrity followed, fetch that celebrity's recent posts
+       directly from the celebrity's own post cache/row.
+    4. MERGE step 1 + step 3 by timestamp -> return combined feed.
+
+  WHY THIS INVERTS THE COST SUCCESSFULLY:
+    Push model cost = 1 write x 50M (one fan-out per follower)
+    Pull model cost = 1 shared cache entry, read 50M times
+    A single hot READ key served millions of times is a completely
+    different (and much cheaper) problem than millions of INDIVIDUAL
+    WRITES to millions of separate keys.
+
+
+7.3 THE CELEBRITY "HOT KEY" — IS IT A STAMPEDE? (this was the sticking
+    point / area of confusion during discussion — clarified here)
+------------------------------------------------------------------
+
+  IMPORTANT DISTINCTION: this is NOT a cache stampede.
+    - Stampede (Section 10.3.3, networking.txt) = a key EXPIRES, then
+      many concurrent requests MISS simultaneously and race to
+      regenerate it by hitting the DB.
+    - Celebrity hot key = the key is sitting in cache, NOT expiring,
+      being read successfully, repeatedly, by millions of people.
+  This is just a very popular READ — not a miss-and-regenerate problem.
+  So the fix is NOT a distributed lock / fencing token — that solves a
+  different problem (write-miss convergence), not high read volume.
+
+  THE ACTUAL FIX — treat it as a horizontal read-scaling problem:
+    1. READ REPLICAS: Redis supports replicas mirroring a primary.
+       Spread reads for the hot key across multiple replicas instead of
+       hammering one node. 5 replicas ~ 5x read capacity for that key.
+    2. LOCAL/EDGE CACHING IN FRONT OF REDIS: app servers (or an
+       edge/CDN-like layer) keep a very short-TTL (1-5 sec) local copy
+       of the hottest keys, absorbing most reads before they ever reach
+       Redis at all.
+    3. This is fundamentally a SCALING problem, not a CORRECTNESS
+       problem (unlike the stampede, where DB crash / data races were
+       the risk) -> solved by adding read capacity, not by locking.
+
+
+7.4 WHAT'S FUNDAMENTALLY DIFFERENT HERE vs PENETRATION / AVALANCHE / STAMPEDE
+------------------------------------------------------------------
+
+  Penetration / avalanche / stampede = MANY REQUESTS converging on ONE
+  (or a few) problematic cache key(s).
+
+  Celebrity fan-out = the OPPOSITE shape: ONE EVENT (a post) needing to
+  propagate OUTWARD to potentially MILLIONS of DIFFERENT cache keys
+  (one per follower). This is a FAN-OUT problem, not a request-
+  convergence problem -> requires an architectural answer (push vs pull
+  split), not a TTL/locking/invalidation tweak.
+
+
+7.5 WHY PUB/SUB (QUEUE), NOT CDC, DRIVES THE FAN-OUT
+------------------------------------------------------------------
+
+  CDC (Change Data Capture) watches a DB's transaction log to catch
+  changes regardless of WHO/WHAT made them — valuable when writes can
+  bypass your application code (e.g. an admin tool writing directly to
+  the DB, see networking.txt Sec 10.3 discussion on stale cache from
+  direct-DB-writes).
+
+  Fan-out doesn't have that problem: a new post is ALWAYS created
+  through the app's own "create post" code path — there is no direct-
+  DB-write-bypassing-the-app risk here. Since the app already knows
+  exactly when and what happened, it just explicitly PUBLISHES an event
+  to a queue at creation time (pub/sub) — simpler and more purpose-built
+  than watching the DB log after the fact for something the app already
+  knew about immediately.
+
+  RULE OF THUMB: CDC for changes you DON'T control the write path of.
+                 Pub/sub for events YOUR OWN app deliberately triggers.
+
+
+
+====================================================================
+8. Q&A — QUESTIONS THAT CAME UP WHILE WORKING THROUGH THIS DESIGN
+====================================================================
+
+Q: For multiple Redis nodes, how do requests get routed between them?
+   Do we need a load balancer here?
+A: No, not a traditional load balancer — Redis nodes hold DIFFERENT,
+   non-overlapping slices of data (sharded), so "any node can answer"
+   (the load-balancer assumption) doesn't hold. Instead, Redis Cluster
+   uses HASH SLOTS: the keyspace is divided into 16,384 fixed slots,
+   each node owns a range of them, and a client computes
+   CRC16(key) % 16384 to deterministically find the ONE node that owns
+   that key — then routes directly there. Load balancers still exist
+   one layer up, in front of the (stateless, interchangeable) app
+   servers — just not between Redis nodes themselves.
+
+Q: How does the load actually land on Redis when a celebrity posts?
+A: No fan-out writes happen at all for celebrities (Section 7.2), so
+   there's zero extra WRITE load. But the celebrity's post lives under
+   ONE key (e.g. posts:taylorswift), which hashes to ONE specific node.
+   Every follower's feed-read, for the celebrity portion, hits that
+   SAME node — so instead of spreading load across the cluster (like
+   regular fan-out naturally does), celebrity reads CONCENTRATE onto
+   one node's hash slot. That one node becomes a read hotspot.
+
+   HOW IT'S HANDLED: 
+   this is a READ-scaling problem, not a correctness
+   one (the key isn't expiring/missing, it's just being read a LOT) —
+   so the fix is adding READ REPLICAS specifically to that ONE hot
+   shard, not to the whole cluster:
+     Hot Node (primary, owns the celebrity's hash slot) — takes WRITES
+        ├── Replica A (full read-only copy of just this node's data)
+        ├── Replica B
+        └── Replica C  (add as many as needed for this ONE shard)
+   Cluster-aware clients spread READS for that key across the primary
+   + its replicas (round-robin across just that replica set); WRITES
+   still go to the primary only. Give this specific shard MORE replicas
+   than normal shards — the rest of the cluster (holding regular
+   accounts' feeds) doesn't need the extra replica count, since their
+   load is already spread thin across many different keys/nodes.
+   A short-TTL local cache on app servers (in front of Redis) can also
+   absorb a big chunk of this read traffic before it even reaches Redis.
+
+Q: Are the ~5-8 Redis nodes from the throughput calc replicas of each
+   other, or is this consistent hashing splitting them (sharding)?
+A: They are SHARDS (primaries), not replicas — each owns a different,
+   non-overlapping slice of the keyspace via hash slots (consistent
+   hashing). Sharding solves storage capacity + write throughput by
+   splitting data across nodes. Replication is a SEPARATE, optional
+   layer: each shard can have its own replica(s) — full copies of that
+   ONE shard's data — which solves READ throughput + availability, not
+   storage/write splitting. You don't need the same replica count per
+   shard: give the shard holding a hot celebrity key extra replicas,
+   while a shard with normal traffic might need just one (or none).
+   (Same sharding-vs-replication split already covered for the DB layer
+   in Section 4 of this file — identical principle, applied to Redis.)
+
+
+====================================================================
+9. FAN-OUT WORKERS IN DETAIL — KAFKA TOPICS, PARTITIONS, AND BATCHING
+====================================================================
+
+THIS SECTION ANSWERS: how does a Kafka message actually get distributed
+to workers, and how does one worker split thousands of followers into
+smaller chunks for performance? Two SEPARATE layers of parallelism —
+don't conflate them.
+
+
+9.1 REDIS BATCHING vs PIPELINING — the precise distinction
+------------------------------------------------------------------
+  BATCHING   = an app-code decision: grouping logically related commands
+               together before sending (e.g. "these 1000 LPUSH calls for
+               this one chunk of followers, as one unit").
+  PIPELINING = the NETWORK mechanism: sending multiple commands to Redis
+               WITHOUT waiting for each individual reply before sending
+               the next one.
+
+  WITHOUT pipelining: 1000 x (LPUSH -> wait for reply, ~0.5ms RTT each)
+                       = ~500ms of pure network wait, for one chunk alone
+  WITH pipelining:     all 1000 commands sent in ONE burst, Redis replies
+                       in one burst back -> ~1 round trip + processing time
+
+  Batching = WHAT you group. Pipelining = HOW that group is sent
+  efficiently. You batch commands INTO a pipeline object, then execute
+  the pipeline once.
+
+
+9.2 KAFKA TOPICS AND PARTITIONS — how one event gets to one worker
+------------------------------------------------------------------
+  A TOPIC (e.g. "new_post_events") is not one single queue — it's split
+  into PARTITIONS, each an independent, ordered log:
+    Topic "new_post_events"
+      |-- Partition 0
+      |-- Partition 1
+      |-- Partition 2
+      +-- Partition 3
+
+  Producer (Post Service) publishes a message -> Kafka assigns it to ONE
+  partition (round-robin, or hashed by a key like author_id, so all
+  posts from the SAME author land in the same partition -> preserves
+  order for that author specifically).
+
+  CONSUMER GROUPS — this is what gives you parallel workers:
+    Your Fan-out Worker pool = a consumer group (e.g. 4 workers, group
+    id "fanout-workers"). Kafka's rule: within ONE group, EACH PARTITION
+    is assigned to EXACTLY ONE consumer. No two workers in the same
+    group ever read the same partition simultaneously.
+      Partition 0 -> Worker A
+      Partition 1 -> Worker B
+      Partition 2 -> Worker C
+      Partition 3 -> Worker D
+
+  PARTITION COUNT = YOUR PARALLELISM CEILING. Only 4 partitions means a
+  5th worker added to the group sits IDLE (nothing to assign it) — you'd
+  need MORE partitions to get more parallel consumers, not just more
+  workers.
+
+  ONE message = ONE post-creation event = handled by EXACTLY ONE worker.
+  That single worker is then responsible for fanning THAT post out to
+  ALL of its author's followers, entirely on its own.
+
+
+9.3 SPLITTING FOLLOWERS INTO CHUNKS — the SECOND, separate layer of
+    parallelism (happens INSIDE one worker, for one post)
+------------------------------------------------------------------
+  Worker C (say it owns Partition 2) receives: {post_id: p123, author_id: u456}
+  u456 has 5,000 followers. Worker C alone must fan this out:
+
+  STEP 1 — PAGINATE (don't fetch all 5000 in one giant query):
+    Page 1: followers 1-1000     Page 2: followers 1001-2000
+    Page 3: followers 2001-3000  Page 4: followers 3001-4000
+    Page 5: followers 4001-5000
+    -> 5 chunks of 1000 each
+
+  STEP 2 — PARALLELIZE across chunks (thread pool, NOT sequential):
+    All 5 chunks processed CONCURRENTLY, not one after another.
+
+  STEP 3 — PIPELINE within each chunk:
+    Each chunk's 1000 LPUSH (+1000 LTRIM to bound feed size) commands
+    sent as ONE pipelined batch -> one round trip per chunk, not 1000.
+
+  WHY 1000 AS THE CHUNK SIZE (tunable tradeoff, not a fixed rule):
+    Too large (e.g. all 5000 in one pipeline) -> one giant payload; a
+      partial failure means redoing everything; zero concurrency benefit
+      since it's all one unit.
+    Too small (e.g. chunks of 1) -> lose the pipelining benefit almost
+      entirely (back to near one-round-trip-per-write); pays thread/task
+      overhead per tiny unit.
+    ~1000 is a common middle ground: big enough to amortize network RTT
+      cost across many commands, small enough that one chunk's failure
+      doesn't redo a huge amount of work, and divides cleanly into a
+      handful of units (5 here) a modest thread pool can run at once.
+
+
+9.4 THE TWO LAYERS, SIDE BY SIDE — don't conflate them
+------------------------------------------------------------------
+  LAYER 1 (Kafka partitions/consumer groups):
+    DIFFERENT POSTS, from different authors, fanned out by DIFFERENT
+    WORKERS, simultaneously. Scales TOTAL system throughput across many
+    posts. Tuned by: partition count + worker pool size.
+
+  LAYER 2 (within ONE worker, handling ONE post):
+    That single post's follower list is paginated into chunks, each
+    chunk pipelined, all chunks run concurrently (thread pool) WITHIN
+    that one worker. Scales how fast any ONE post's fan-out completes.
+    Tuned by: chunk/page size + thread pool size.
+
+  Layer 1 answers "how many posts can the system fan out at once?"
+  Layer 2 answers "how fast does ONE post's fan-out finish?"
+  Independent knobs, solving different problems.

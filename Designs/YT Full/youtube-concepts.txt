@@ -1,0 +1,558 @@
+╔══════════════════════════════════════════════════════════════════════════════════════╗
+║   VIDEO STREAMING SYSTEM DESIGN — YouTube / Netflix / any video platform             ║
+║   Storage • Transcoding • Codecs • Manifest • Adaptive Streaming • CDN               ║
+╚══════════════════════════════════════════════════════════════════════════════════════╝
+
+📚 TABLE OF CONTENTS
+  1.  The Big Picture — the end-to-end flow
+  2.  How Video Is Stored
+  3.  Video Transcoding — what it is and why it is needed 🌟
+      3.1 Why the uploaded video must be converted
+      3.2 Quality versions (resolution, bitrate, fps)
+      3.3 What transcoding is
+  4.  Video Codec — what it is and why it is needed 🌟
+      4.1 What a codec is (why raw video is too big)
+      4.2 Common codecs
+      4.3 Codec trade-off
+  5.  The Transcoding Pipeline — and why it is a DAG 🌟🌟
+      5.1 Why a video can be cut into chunks (keyframe, GOP)
+      5.2 What a DAG is
+      5.3 The video pipeline as a DAG
+      5.4 How a worker takes a chunk
+      5.5 The orchestrator (why, what it does, done-reports, failures handled) 🌟🌟
+  6.  Container, Packaging and the Manifest File 🌟
+      6.1 Container vs codec
+      6.2 Packaging
+      6.3 The manifest (who creates it, what it stores) 🌟🌟
+  7.  Playback: Adaptive Bitrate Streaming + Decoding (HLS / DASH) 🌟🌟
+  8.  CDN — where the scale comes from 🌟
+  9.  Other Components (search, recommendations, view counts, live)
+  10. Back-of-Envelope Numbers
+  11. Interview One-Liners + Likely Follow-ups
+
+🔥 CHEAT SHEET (one page)
+  FLOW: upload → S3 → TRANSCODE (encode with a codec into many quality versions) → PACKAGE (container +
+        segments + manifest) → CDN → PLAYER (read manifest, pick quality, fetch segments, DECODE, play).
+
+  • Two paths: WRITE (upload → process, slow, async) vs READ (playback, fast, CDN). Reads ≈ 1000× writes.
+  • Original → object storage (S3). Metadata → DB. Search → Elasticsearch. DB holds the pointer, S3 holds bytes.
+  • Upload: presigned URL + multipart upload, straight to S3 (resumable).
+  • TRANSCODING = decode the original, then encode it again → MANY quality versions (240p…4K),
+    because devices and networks differ.
+  • RESOLUTION = pixels/frame. BITRATE = data/second (the real driver of bandwidth). FPS = frames/second.
+  • CODEC = the compression algorithm (H.264, H.265, VP9, AV1). Encoder on the server, DECODER on the player.
+  • CONTAINER = the box (MP4, WebM, MPEG-TS). H.264 is the codec, MP4 is the container.
+  • Better codec = smaller file but far more CPU to encode.
+  • Pipeline = DAG: split at keyframe (GOP) boundaries → fan-out segment × quality tasks → fan-in packager.
+  • Workers are stateless, pull tasks from a queue, retry on failure, tasks are IDEMPOTENT.
+  • ORCHESTRATOR owns the DAG: fans out tasks, counts done-reports, triggers the packager once, handles retries.
+  • MANIFEST (.m3u8 / .mpd) = menu of qualities + list of segment URLs. Created by the PACKAGER (last DAG step).
+  • Chunks are NEVER merged back into one big file (quality switching + CDN caching need small chunks).
+  • Player does ABR: picks each next segment's quality from bandwidth + buffer. All plain HTTP → CDN caches it.
+  • CDN serves almost everything. Netflix: Open Connect boxes inside ISPs, pre-pushed at night.
+  • Biggest cost = EGRESS BANDWIDTH, not storage → codec efficiency and CDN hit-rate matter most.
+
+════════════════════════════════════════════════════════════════════════════════════════
+1.  THE BIG PICTURE — THE END-TO-END FLOW
+════════════════════════════════════════════════════════════════════════════════════════
+
+  1. User uploads a video ──► raw original stored in S3.
+  2. Upload-complete event ──► queue ──► transcoding starts.
+  3. TRANSCODE: split into segments → decode → ENCODE with a CODEC into many resolutions / bitrates
+     (240p … 4K).
+  4. PACKAGE: wrap in a CONTAINER (fMP4 / MPEG-TS) + write the MANIFEST ──► back to S3.
+  5. CDN caches the segments at edge servers.
+  6. PLAYER: fetch manifest → pick quality (ABR) → fetch segments → DECODE with the same codec → play.
+
+  ⚠️ NOTE: the codec appears TWICE — the server ENCODES with it (step 3), the player DECODES with it
+  (step 6). Containers come later, in the packaging step (4).
+
+  Two separate paths:
+    • WRITE path (steps 1–4): slow, async, heavy on CPU.
+    • READ path (steps 5–6): must be fast, huge scale, almost entirely served by the CDN.
+  Reads outnumber writes by roughly 1000 : 1. The whole design is built around that.
+
+════════════════════════════════════════════════════════════════════════════════════════
+2.  HOW VIDEO IS STORED                                       (flow step 1)
+════════════════════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────┬──────────────────────────────────────────────────────────────┐
+│ What                │ Where                                                        │
+├─────────────────────┼──────────────────────────────────────────────────────────────┤
+│ Raw video bytes     │ Object storage (S3 / GCS / Azure Blob)                       │
+├─────────────────────┼──────────────────────────────────────────────────────────────┤
+│ Metadata            │ Database: title, owner, status, duration, S3 paths, views    │
+├─────────────────────┼──────────────────────────────────────────────────────────────┤
+│ Search index        │ Elasticsearch, built from the metadata                       │
+└─────────────────────┴──────────────────────────────────────────────────────────────┘
+
+  • The DB holds the pointer, S3 holds the bytes (see databases.txt Part 7).
+  • Upload = presigned URL + multipart upload → the client sends chunks directly to S3.
+  • A 5 GB upload must be RESUMABLE (ListParts tells the client which parts S3 already has).
+  • On CompleteMultipartUpload, S3 stitches them back into one object, original.mov.
+    After that the parts no longer exist, and S3 holds one big file.
+    ⚠️ These are byte-range upload parts, NOT the video segments of 5.1 — the transcoder cuts new,
+       keyframe-aligned segments from this one stitched file.
+
+════════════════════════════════════════════════════════════════════════════════════════
+3.  VIDEO TRANSCODING — WHAT IT IS AND WHY IT IS NEEDED 🌟      (flow step 3)
+════════════════════════════════════════════════════════════════════════════════════════
+
+3.1  WHY THE UPLOADED VIDEO MUST BE CONVERTED
+  The uploaded video is the wrong shape for most viewers:
+    • Device: phone, 4K TV, old browser (some can't play the uploaded codec at all).
+    • Network: 4G, flaky Wi-Fi, fibre (a 50 Mbps original will not stream over 4G).
+    • Screen size: a 4K picture is wasted on a small phone.
+  One 4K original cannot serve all of them → we create MANY versions of the same video.
+
+3.2  QUALITY VERSIONS
+  Each version of the video at one resolution + bitrate is a QUALITY VERSION (docs call it a
+  "rendition"; you will hear that word in interviews).
+
+┌──────────────┬────────────────┬──────────────────────┐
+│ Quality      │ Resolution     │ Bitrate (approx.)    │
+├──────────────┼────────────────┼──────────────────────┤
+│ 240p         │ 426 × 240      │ 0.3 Mbps             │
+├──────────────┼────────────────┼──────────────────────┤
+│ 480p         │ 854 × 480      │ 1 Mbps               │
+├──────────────┼────────────────┼──────────────────────┤
+│ 720p         │ 1280 × 720     │ 3 Mbps               │
+├──────────────┼────────────────┼──────────────────────┤
+│ 1080p        │ 1920 × 1080    │ 5 Mbps               │
+├──────────────┼────────────────┼──────────────────────┤
+│ 4K           │ 3840 × 2160    │ 15+ Mbps             │
+└──────────────┴────────────────┴──────────────────────┘
+
+  • RESOLUTION = pixels per frame.
+  • BITRATE = data per second of video. The real driver of bandwidth and quality.
+  • FRAME RATE (fps) = frames per second, e.g. 24 or 60.
+
+3.3  WHAT TRANSCODING IS
+  TRANSCODING = converting a video from one format to another: DECODE the original, then ENCODE
+  it again with a different codec, resolution, bitrate or frame rate.
+    Input : original.mov   (4K, ProRes codec, 50 Mbps)
+    Output: 240p H.264 (0.3 Mbps), 720p H.264 (3), 1080p H.264 (5), 1080p AV1 (3.5) ...
+
+  RELATED TERMS:
+    • ENCODING = compress raw footage with a codec. It is the second half of transcoding
+      (decode → encode).
+    • TRANSMUXING = change only the container (MP4 → HLS segments), no re-encode. Fast and cheap.
+  The codec is the compression METHOD (section 4); transcoding is the JOB of converting one upload
+  into many codecs / resolutions / bitrates.
+
+  CPU / GPU heavy: one hour of 4K can take hours on one machine → we split the work and run it on
+  many machines in parallel (section 5).
+
+════════════════════════════════════════════════════════════════════════════════════════
+4.  VIDEO CODEC — WHAT IT IS AND WHY IT IS NEEDED 🌟        (flow steps 3 and 6)
+════════════════════════════════════════════════════════════════════════════════════════
+
+4.1  WHAT A CODEC IS
+  WHY IT EXISTS: raw video is enormous.
+    • 1080p, 30 fps ≈ 1920 × 1080 pixels × 3 bytes × 30 frames ≈ 187 MB per second (~1.5 Gbps).
+    • One hour ≈ 650 GB. Nobody can store or stream that.
+
+  CODEC = CO-der + DEC-oder: the algorithm that compresses video and decompresses it for playback.
+    • ENCODER (compress) runs on the server, during transcoding.
+    • DECODER (play) runs on the phone / TV / browser.
+    • Must shrink ~500× to be streamable.
+
+  HOW IT SHRINKS THE DATA:
+    1. BETWEEN frames: most of a scene doesn't change. Store one full frame (keyframe), then only
+       the DIFFERENCES for the frames after it.
+    2. WITHIN a frame: drop detail the eye barely notices; store smooth areas compactly.
+
+  • A codec is a STANDARD (an algorithm), not a file format.
+  • The player must support the codec → that is why H.264 is the safe default.
+  • Audio is a separate track with its own codec: AAC or Opus.
+
+4.2  COMMON CODECS
+┌──────────────────┬────────────────────────────────────────────────────────────────┐
+│ Codec            │ Notes                                                          │
+├──────────────────┼────────────────────────────────────────────────────────────────┤
+│ H.264 (AVC)      │ Plays everywhere. The safe default. Older → larger files.      │
+├──────────────────┼────────────────────────────────────────────────────────────────┤
+│ H.265 (HEVC)     │ ~40% smaller than H.264. Licensing cost, patchy browser        │
+│                  │ support.                                                       │
+├──────────────────┼────────────────────────────────────────────────────────────────┤
+│ VP9              │ Google's. Free. Used heavily by YouTube.                       │
+├──────────────────┼────────────────────────────────────────────────────────────────┤
+│ AV1              │ Newest. ~30% smaller than VP9. Free. VERY slow to encode →     │
+│                  │ used for popular videos.                                       │
+└──────────────────┴────────────────────────────────────────────────────────────────┘
+
+4.3  CODEC TRADE-OFF
+    ✅ Better codec = smaller files and less CDN bandwidth.
+    ⚠️ But much more CPU to encode (AV1 is very slow).
+    🎯 Netflix / YouTube encode popular titles with the best codec: the encode cost is paid
+       ONCE, the bandwidth saving repeats on EVERY view.
+
+════════════════════════════════════════════════════════════════════════════════════════
+5.  THE TRANSCODING PIPELINE — AND WHY IT IS A DAG 🌟🌟         (flow step 3)
+════════════════════════════════════════════════════════════════════════════════════════
+
+5.1  WHY A VIDEO CAN BE CUT INTO CHUNKS
+  Video is a sequence of frames; compression works on groups of them.
+    • KEYFRAME (I-frame): a full picture that depends on no other frame.
+    • P / B-frames: store only what changed, so they depend on neighbouring frames.
+    • GOP (Group of Pictures): a keyframe plus the frames that depend on it.
+
+    [I P P B P P B P] [I P P B P P B P] [I P P B P P B P]
+     └─── GOP 1 ───┘   └─── GOP 2 ───┘   └─── GOP 3 ───┘
+
+  • Each GOP starts with a keyframe → it can be encoded / decoded INDEPENDENTLY.
+  • The splitter cuts only at GOP boundaries → segments of ~2–10 seconds.
+  • Cut in the middle of a GOP and the dependent frames lose their keyframe → broken video.
+
+5.2  WHAT A DAG IS
+  DAG = Directed Acyclic Graph.
+    • DIRECTED: arrows mean "A must finish before B".
+    • ACYCLIC: no loops, so no task depends on itself.
+    • Each box is a task; arrows are dependencies.
+  The standard way to describe "a set of jobs where some run in parallel and some must wait".
+
+5.3  THE VIDEO PIPELINE AS A DAG
+                           ┌─► encode seg1 @240p ──┐
+                           ├─► encode seg1 @720p ──┤
+                           ├─► encode seg1 @1080p ─┤
+   [Split into segments] ──┼─► encode seg2 @240p ──┼─► [Package: manifest
+                           ├─► encode seg2 @720p ──┤     + upload to S3]
+                           ├─► encode seg2 @1080p ─┤            │
+                           └─► ... (N segs × Q)  ──┘            ▼
+                                                        [Mark READY in DB]
+   [Extract audio] ─► [Encode audio AAC] ──────────────────────┘
+   [Generate thumbnails] ──────────────────────────────────────┘
+   [Moderation / copyright scan] ──────────────────────────────┘
+
+  Reading the DAG:
+    • FAN-OUT: after Split there are N segments × Q quality versions of independent tasks,
+      e.g. 360 segments × 5 qualities = 1,800 tasks.
+    • Those tasks don't depend on each other → any worker, any order.
+    • FAN-IN: Package waits until ALL encode tasks finish, then runs once.
+    • Audio, thumbnails, subtitles, moderation, copyright check (YouTube Content ID) and watermarking
+      are separate branches running in parallel.
+
+5.4  HOW A WORKER TAKES A CHUNK
+  Workers pull tasks from a queue (SQS / Kafka); the orchestrator (5.5) puts the tasks there.
+
+  A worker's loop:
+    1. Pull a task, e.g. {video: 42, segment: 7, quality: 720p, codec: h264}.
+    2. Fetch ONLY that segment's bytes from S3 (not the whole big file) — see below.
+    3. Run the encoder (FFmpeg) on it.
+    4. Upload the output to S3, e.g. videos/42/720p/seg7.ts.
+    5. Report "task done", then ack the message (order explained in 5.5.4).
+
+  HOW THE WORKER GETS ONE SEGMENT OUT OF THE BIG FILE:
+    S3 stores ONE big original, but it can return PART of an object: an HTTP GET with a Range header.
+        GET /videos/42/original.mov
+        Range: bytes=104857600-157286399        → only that ~50 MB slice comes back
+    The hard part is knowing WHICH bytes hold "6 s to 12 s". That comes from the file's INDEX:
+    an MP4 / MOV file has an index (the "moov" box) listing each keyframe's time and byte offset.
+    It is small and sits at the start or the end of the file.
+
+    Flow:
+      1. A PLANNER / SPLITTER task reads just the index with a small ranged GET (ffprobe / FFmpeg).
+      2. It produces a SEGMENT PLAN: "segment 7 = 42.0 s → 48.0 s = bytes X → Y", cut at keyframes.
+      3. It puts one task per segment on the queue, with those details.
+      4. The worker either:
+           (a) does a ranged GET for those bytes, or
+           (b) points FFmpeg at the S3 (presigned) URL with a start and end time; FFmpeg uses the
+               index to seek and issues the range requests itself.
+      Nobody downloads the whole 50 GB file.
+
+    The other common design — SPLIT FIRST:
+      • One split task runs FFmpeg with "-c copy" (cut only, NO re-encode → fast and cheap) and writes
+        chunk_0001 … chunk_0360 as separate objects in S3.
+      • Each worker then downloads its own chunk whole, with a plain GET.
+      • Netflix-style "chunked encoding" works like this.
+      ✅ Keeps workers simple.
+      ⚠️ Costs extra storage and one extra pass over the file.
+
+  WHY THIS DESIGN WORKS:
+    • RETRY: worker crashes → message not acked → it reappears → another worker takes it.
+      Only that one segment is redone.
+    • IDEMPOTENT: re-encoding the same segment writes the same output to the same S3 key →
+      duplicates are harmless (queues deliver at-least-once; see Kafka / SQS notes).
+    • AUTOSCALE: scale workers on queue depth; cheap spot instances cut cost.
+
+5.5  THE ORCHESTRATOR — WHY WE NEED A SEPARATE COMPONENT 🌟🌟
+  WHERE IT SITS:
+      S3 (upload complete) ──event──► Event queue ──► ORCHESTRATOR ──tasks──► Task queue ──pull──► Workers
+                                                          ▲                                           │
+                                                          └──────────── "task done" reports ◄─────────┘
+
+  5.5.1  WHY WE NEED IT
+    A queue only DELIVERS messages; it knows nothing about the whole job. One upload of video 42 makes
+    ~1,800 encode tasks plus audio, thumbnails and moderation. Someone must answer:
+      • Which tasks belong to video 42? Which are done, failed, still running?
+      • When all 1,800 are finished, who starts the packager?
+      • A task keeps failing — who retries it, and who gives up and marks the video FAILED?
+      • What must run before what? (Split must finish before encoding starts.)
+    The queue can't do this. Workers can't either — they are stateless and see only their own task.
+
+  5.5.2  WHAT IT IS
+    ORCHESTRATOR = the component that owns the workflow (the DAG) for a job: it decides what runs next,
+    tracks progress, and handles retries and failure. Workers DO the work; the orchestrator MANAGES it.
+
+┌─────────────────────┬──────────────────────────────────────────────────────────────────────┐
+│ Piece               │ Role                                                                 │
+├─────────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ Queue               │ Delivers tasks to workers                                            │
+├─────────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ Workers             │ Do ONE task each, statelessly                                        │
+├─────────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ Orchestrator        │ Knows the whole workflow and the state of every task                 │
+└─────────────────────┴──────────────────────────────────────────────────────────────────────┘
+
+  5.5.3  WHAT IT DOES FOR THE VIDEO PIPELINE
+    1. START: receives the "upload complete" event, creates a workflow record for video 42.
+    2. SPLIT: runs the planner and produces the segment plan (5.4).
+    3. FAN-OUT: publishes ~1,800 encode tasks to the task queue, plus audio, thumbnail, moderation tasks.
+    4. TRACK: stores per-task status (pending / running / done / failed) in a DB.
+    5. FAN-IN: when all tasks are done, starts the packager. Never earlier.
+    6. RETRY / TIMEOUT: re-queues a failed or hung task (up to N times, with backoff).
+    7. FINISH: marks the video READY in the DB and notifies the creator.
+    You rarely write it from scratch: AWS Step Functions (Map state for fan-out), Temporal / Cadence
+    (workflow as code), Airflow, Netflix Conductor. Its state is stored durably, so if the orchestrator
+    process dies, another instance continues the same workflow.
+
+  5.5.4  HOW WORKERS TELL IT A TASK IS DONE
+    1. The orchestrator knows the TOTAL up front: the plan says 360 segments × 5 qualities = 1,800.
+       It stores  video 42: expected = 1800, done = 0.
+    2. A worker uploads its chunk to S3, THEN sends a "task done" message
+       {video: 42, segment: 7, quality: 720p} (to a results queue or the orchestrator's API),
+       THEN acks its task message.
+    3. The orchestrator marks that task DONE and checks whether any are left:
+
+┌──────────────────┬──────────────────────────────────────────────────────────────────────┐
+│ Way              │ How                                                                  │
+├──────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ Counter          │ Atomic decrement in a DB (remaining = remaining - 1; DynamoDB, or    │
+│                  │ Redis DECR). 1800 → 1799 → ... → 0 → trigger the packager            │
+├──────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ Status rows      │ One row per task; after each report, count rows with status != DONE  │
+│                  │ for this video. 0 left → trigger                                     │
+├──────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ Workflow engine  │ Step Functions Map state / Temporal fan-out waits for all child      │
+│                  │ tasks natively and continues on its own                              │
+└──────────────────┴──────────────────────────────────────────────────────────────────────┘
+
+    ORDER MATTERS: worker = upload chunk → report done → ack message.
+      • Crash after upload but before the report → the task is retried, overwrites the same S3 key
+        (idempotent) and reports again.
+      • Reporting before the upload completes would say "done" for a chunk that doesn't exist yet.
+
+  5.5.5  FAILURES IT HANDLES
+┌───────────────────────────┬────────────────────────────────────────────────────────────────┐
+│ Failure                   │ How it is handled                                              │
+├───────────────────────────┼────────────────────────────────────────────────────────────────┤
+│ Duplicate "done" report   │ Queues are at-least-once, so a blind +1 would count twice and  │
+│                           │ trigger the packager early. Track TASK IDs, not just a number: │
+│                           │ marking task (7, 720p) DONE is an idempotent write, so a       │
+│                           │ duplicate changes nothing                                      │
+├───────────────────────────┼────────────────────────────────────────────────────────────────┤
+│ Worker dies, never        │ Its task message isn't acked → it reappears → another worker   │
+│ reports                   │ redoes it; the count stays below 1,800 until then              │
+├───────────────────────────┼────────────────────────────────────────────────────────────────┤
+│ Task fails again and      │ Retries are capped (N times, with backoff). Then the video is  │
+│ again (e.g. corrupt file) │ marked FAILED, goes to a dead-letter queue (DLQ) and alerts    │
+├───────────────────────────┼────────────────────────────────────────────────────────────────┤
+│ Task hangs / vanishes     │ Per-task and per-job TIMEOUTS catch it and re-queue            │
+│ silently                  │                                                                │
+├───────────────────────────┼────────────────────────────────────────────────────────────────┤
+│ Packager triggered twice  │ Two "last" reports could both see 0. Use a CONDITIONAL write:  │
+│                           │ UPDATE job SET status = PACKAGING WHERE status = ENCODING —    │
+│                           │ only one caller wins                                           │
+├───────────────────────────┼────────────────────────────────────────────────────────────────┤
+│ Chunk is in S3 but the    │ RECONCILIATION: compare the expected chunk keys with what S3   │
+│ "done" report was lost    │ lists; re-queue the missing ones. Good final check before      │
+│                           │ packaging                                                      │
+├───────────────────────────┼────────────────────────────────────────────────────────────────┤
+│ Orchestrator process dies │ Workflow state is durable (DB / event log); another instance   │
+│                           │ resumes the same workflow where it stopped                     │
+└───────────────────────────┴────────────────────────────────────────────────────────────────┘
+
+════════════════════════════════════════════════════════════════════════════════════════
+6.  CONTAINER, PACKAGING AND THE MANIFEST FILE 🌟               (flow step 4)
+════════════════════════════════════════════════════════════════════════════════════════
+
+6.1  CONTAINER vs CODEC
+    • CONTAINER = the box holding the video track, audio track and subtitles
+      (MP4, MKV, WebM, MPEG-TS, fMP4).
+    • CODEC = how the tracks inside are compressed.
+    • Common confusion: "MP4" is the container, "H.264" is the codec.
+
+6.2  PACKAGING
+  After all encodes finish, the PACKAGER (the fan-in step of the DAG):
+    1. Wraps each encoded segment in a container (fMP4 / MPEG-TS).
+    2. Writes the manifest files (6.3).
+    3. Uploads everything to S3 and marks the video READY in the DB.
+  No re-encoding happens here — it only wraps and lists.
+
+  ⚠️ THE CHUNKS ARE NOT COMBINED BACK INTO ONE BIG FILE.
+    Each quality (and codec) stays as a folder of small chunk objects in S3. Merging them again would
+    make life hard for the client:
+      • The player would have to download / range-read inside one huge file.
+      • SWITCHING QUALITY mid-video would be hard — it can only switch cleanly between separate chunks.
+      • The CDN caches small plain files best; seeking = just open the right chunk's URL.
+      • Merging is also an extra pass over all the data for no gain.
+    The original upload (original.mov) is kept too, usually in cold storage, so the video can be
+    re-transcoded later with a better codec. Viewers only ever read the chunks.
+
+6.3  THE MANIFEST 🌟🌟
+  WHAT: a small text file telling the player what the video contains and where each piece is.
+        The player reads it FIRST.
+  WHO CREATES IT: the PACKAGER (it knows the quality versions, segment names, durations and codecs).
+        It uploads the manifests to S3 next to the segments. The player only downloads it.
+
+  WHAT IT STORES — two levels in HLS:
+
+  (a) MASTER playlist (master.m3u8) = the MENU of qualities
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=426x240,CODECS="avc1.42e00d,mp4a.40.2"
+        240p/index.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2"
+        720p/index.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"
+        1080p/index.m3u8
+      Each entry: bandwidth, resolution, codec, path to that quality's playlist.
+
+  (b) MEDIA playlist (720p/index.m3u8) = the SEGMENT LIST for one quality
+        #EXTM3U
+        #EXT-X-TARGETDURATION:6
+        #EXTINF:6.0,
+        seg0.ts
+        #EXTINF:6.0,
+        seg1.ts
+        #EXTINF:6.0,
+        seg2.ts
+        ...
+        #EXT-X-ENDLIST
+      Each entry: segment duration + segment URL, in order.
+
+  WHERE IT ALL LIVES:
+    s3://videos/42/
+       master.m3u8           ← created by the packager
+       240p/index.m3u8
+       240p/seg0.ts ...      ← created by the encode workers (~2–4 MB each)
+       720p/index.m3u8
+       720p/seg0.ts ...
+  The DB row for video 42 stores only the path to master.m3u8. The player starts from that URL.
+
+════════════════════════════════════════════════════════════════════════════════════════
+7.  PLAYBACK: ADAPTIVE BITRATE STREAMING (ABR) + DECODING 🌟🌟  (flow step 6)
+════════════════════════════════════════════════════════════════════════════════════════
+
+  The client never downloads one big file. It fetches small segments, one request each, over normal
+  HTTP through the CDN.
+
+  PROTOCOLS:
+    • HLS (Apple): .m3u8 manifest + .ts or fMP4 segments.
+    • MPEG-DASH: .mpd manifest + segments.
+    • Both are plain HTTP → any CDN can cache them. That is why they beat stateful protocols
+      like RTMP for playback.
+
+  PLAYER LOGIC:
+    1. GET master.m3u8 (the menu), then the playlist of the chosen quality (the segment list).
+    2. Start at a LOW quality → fast start.
+    3. GET the segments one by one; after each, measure download speed and buffer level.
+    4. Pick the next segment from the matching quality (slow → 360p, fast → 1080p).
+    5. DECODE each segment with the codec named in the manifest (hardware decoder on phones / TVs).
+    6. Keep several segments buffered ahead.
+
+  • Every segment is its own request, so the player can switch between the 480p and 1080p folders
+    between any two segments. This is why quality DROPS mid-video instead of the video freezing.
+  • Short segments (2–6 s) = faster switching but more requests.
+  • SEEKING (e.g. to minute 30): fetch only the segments around that time.
+  • VARIANT: one file per quality, with segments described as byte ranges in the manifest
+    (HLS #EXT-X-BYTERANGE, DASH SegmentBase). The player then does ranged GETs on that file.
+    Still chunked, just fewer objects.
+  • If the device cannot decode a codec (e.g. AV1 on an old phone), the manifest offers an
+    H.264 version of the same quality instead.
+
+════════════════════════════════════════════════════════════════════════════════════════
+8.  CDN — WHERE THE SCALE COMES FROM 🌟                       (flow step 5)
+════════════════════════════════════════════════════════════════════════════════════════
+
+  • Segments are static, immutable files → they cache very well.
+  • EDGE servers near users serve popular segments; most traffic never reaches the origin (S3).
+  • TIERED caching: edge → regional cache → origin.
+  • NETFLIX Open Connect: its own cache boxes placed INSIDE ISPs. Popular titles are
+    pre-pushed at night, so playback traffic never crosses the internet backbone.
+  • YOUTUBE has a similar global edge network (Google Global Cache).
+  • HEAD vs LONG TAIL: popular ~10% of videos live in the CDN; rarely watched ones are served
+    from the origin on cheaper storage tiers.
+  • DRM for premium content (Widevine, FairPlay); signed URLs / cookies for private content.
+
+════════════════════════════════════════════════════════════════════════════════════════
+9.  OTHER COMPONENTS
+════════════════════════════════════════════════════════════════════════════════════════
+
+┌──────────────────────────┬───────────────────────────────────────────────────────────┐
+│ Component                │ Role                                                      │
+├──────────────────────────┼───────────────────────────────────────────────────────────┤
+│ API / metadata service   │ Video info, comments, likes. Sharded SQL or NoSQL.        │
+├──────────────────────────┼───────────────────────────────────────────────────────────┤
+│ Search                   │ Elasticsearch over title, description, tags               │
+│                          │ (see ElasticSearch.txt).                                  │
+├──────────────────────────┼───────────────────────────────────────────────────────────┤
+│ Recommendations          │ Offline ML + feature store. Results cached in Redis.      │
+├──────────────────────────┼───────────────────────────────────────────────────────────┤
+│ View counts              │ Kafka stream → aggregation → periodic write. A DB write   │
+│                          │ per view won't scale.                                     │
+├──────────────────────────┼───────────────────────────────────────────────────────────┤
+│ Resume position          │ Small key-value store: (user, video) → timestamp.         │
+├──────────────────────────┼───────────────────────────────────────────────────────────┤
+│ Thumbnails               │ Generated in the pipeline, served via CDN.                │
+├──────────────────────────┼───────────────────────────────────────────────────────────┤
+│ Live streaming           │ Different path: ingest (RTMP / SRT) → live transcoder →   │
+│                          │ short segments → CDN. Latency 3–30 s.                     │
+└──────────────────────────┴───────────────────────────────────────────────────────────┘
+
+════════════════════════════════════════════════════════════════════════════════════════
+10.  BACK-OF-ENVELOPE NUMBERS
+════════════════════════════════════════════════════════════════════════════════════════
+
+  • ~500 hours of video uploaded per minute (YouTube scale).
+  • 1 hour of 1080p ≈ 2 GB. With 5–8 quality versions, storage ≈ 2–3× the original.
+  • Most cost is EGRESS BANDWIDTH, not storage → codec efficiency and CDN hit-rate matter.
+
+════════════════════════════════════════════════════════════════════════════════════════
+11.  INTERVIEW ONE-LINERS + FOLLOW-UPS
+════════════════════════════════════════════════════════════════════════════════════════
+
+🎯 INTERVIEW ONE-LINER — DESIGN:
+  "Creators upload directly to object storage via presigned multipart URLs. An event triggers a
+   parallel transcoding DAG that splits the video into segments, encodes each into multiple
+   resolutions, bitrates and codecs, then packages them with an HLS / DASH manifest. Everything
+   is served over HTTP from a CDN, and the player does adaptive bitrate streaming, switching
+   quality per segment based on bandwidth and buffer."
+
+🎯 INTERVIEW ONE-LINER — TRANSCODING:
+  "Transcoding is a DAG: split at keyframe boundaries into independent segments, fan out
+   segment × quality encode tasks over a queue of stateless workers, then fan in to a packager
+   that writes the HLS / DASH manifest listing the qualities and segment URLs, which the player
+   reads to do adaptive streaming."
+
+🎯 INTERVIEW ONE-LINER — CODEC:
+  "A codec is the compression algorithm (H.264, VP9, AV1) that makes video small enough to store
+   and stream; the server encodes with it during transcoding and the player decodes with it."
+
+🎯 INTERVIEW ONE-LINER — ORCHESTRATOR:
+  "The queue delivers tasks, the workers execute them, and the orchestrator owns the workflow: it
+   fans out the tasks, tracks each task's status from the workers' done-reports, triggers the packager
+   exactly once when none remain, and handles retries, timeouts and failures."
+
+❓ LIKELY SDE 2 FOLLOW-UPS:
+  • Why chunk the video before encoding?                      → 5.1
+  • How do resumable uploads work?                            → 2 (multipart, ListParts)
+  • How does a worker fetch one segment of a 50 GB file?      → 5.4 (range request + index)
+  • Why do we need an orchestrator? How does it know all 1,800 tasks are done?   → 5.5
+  • What happens when a transcode worker dies mid-job?        → 5.4 (retry), 5.5.5
+  • Why aren't the chunks merged back into one file?          → 6.2
+  • Codec vs container?                                       → 6.1
+  • How do you keep view counts accurate at scale?            → 9
+  • How do you reduce CDN cost?                               → better codecs, cache tiers,
+                                                                pre-positioning
+  • Netflix vs YouTube: what differs?                         → small catalog with predictable
+    demand lets Netflix pre-push; YouTube has a huge long tail and constant uploads.

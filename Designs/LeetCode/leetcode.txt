@@ -1,0 +1,65 @@
+Leedcode HLD
+
+1.1 FR
+	- list a list of problem
+	- code and submit a particalar  problem
+	- see soultion for a problem and get feedback
+	- filter problem based on tags
+	- see ranking. ranks will bebased on numbers of problems solved
+
+1.2 Non FR
+	- CAP Theorm: prioritize availability over consistency
+	- ~ 1 sec reponse time for the submitted problem
+	- scale to support 100k users
+
+
+2. Core entites
+	- User
+	- Code
+	- Problem
+	- Ranking
+
+
+3. API 
+
+	- GET /leetcode/getProblems  --> 200
+
+	- POST /leetcode/submit/{problemId}
+		{
+			"language": 
+			"version": 
+			"codeSnippet"
+		}
+
+
+	- GET /leetcode/solution/{problemId}  -> ListOfSoluitions
+
+	- GET/leetcode/getProblems/{tag}   -> listOfProblens
+
+	- GET /rank/{userId} --> rank
+
+
+4. Data Modeling
+
+	No Sql database (amazonDB)
+
+	User table
+		-userId
+		-userName
+		-creationTime
+		-score
+
+	Problems
+		- problemId
+		- problemTag
+		- description
+
+
+	Solution
+		- solutionID
+		- problemId
+		- Solution Language
+		- solutionTag
+		- content
+
+

@@ -1,0 +1,160 @@
+Question:
+
+Design a payment system like Google Pay. Users should be able to send money to friends and pay merchants by scanning a QR code.
+Payments App i.e Google pay
+
+1. Requirements
+----------------------------------------------
+	Functional Requirements:
+		- User should be able to see the name of the person after scanning their QR code
+		- User should be able to send money by scanning a QR code
+		- User should be able to poll for an pending transaction status
+		BTL
+			- Transaction history
+			- Daily limit of 1 lakh and 20 transactions PtoP
+
+	Non Funcational Requirements:
+		- We need to have strong consistency in transactions. Consistent wrtie is important. Money should not be debited or credited more than twice.
+		- Low latency, Transaction should give the status within 30 secs. Failed transaction ro in waitng state should resolve in 1 day
+		- System should scale to handle 200 million transactions/day
+
+
+1.1 Estimations
+----------------------------------------------
+	Scale Numbers
+	- About 100 million daily active users and around 500 million registered users in total.
+	- 200 million transactions a day
+
+	DAU = 100M/day
+	Transaction QPS= 2000/sec
+	Peak Txs QPS= 5 time x QPS = 10k QPS
+	Data Flow:
+		Data flow for transaction history = 200 M x 2 Kb / day =400gb/day = 146 TB/year
+		Retention period = 2 years.
+		DB Replica Factory = 3
+		Total Data flow = 146TB/year x 2 year x 3 RF = 900Tb
+
+	Write QPS = 10K QPS
+	Read QPS = 2 times write = 20K QPS (people just scan QR code for seeing the name)
+	Reads > write
+
+
+2. Core Entities
+----------------------------------------------
+	- User
+	- Payment
+	- BankDetails
+	- PaymentAudit
+
+
+3. API specs
+----------------------------------------------
+
+	3.1.
+		POST /payee/search       -> payee name
+		Header: Authorization: Bearer <JWT>;
+		Body: { "upi-id" | "mobile number" }
+		Returns: {payeeName, upiId}
+
+		⚠️Note:
+		- Using Post as we cannot have a body in Get or pass personal data in the http URL
+		- userId is fetched from the JWT token.
+
+	3.2. POST /amount/transfer   -> Status
+	   Header: Authorization: Bearer <JWT>;
+	   		   Idempotency-Key: <uuid>
+	   Body: { payeeId, amount }
+	   Return: 202 {Status: Success|Failure|Pending, txId}
+
+	   ⚠️Note:
+	   - Answer: Rule: who you are comes from authentication. What you want to do comes from the request body.
+	   - It is okay to keep amount in the body as it is the user choice. UserId needs to come from auth becasue
+	     anyone then can put someones else payerId in the POST body and make the tranaction
+	     User A sends payerId = B and spends someone else's money ❌
+	   - We need to send the TxId as well in response to query for the pending txs status
+	   - 202 Accepted = request accepted, result not final yet → app polls 3.3 with the txId.
+	   - Same Idempotency-Key again → don't reject, return the existing {txId, status}.
+
+	3.3.  GET /payment/status/{txId}    --> Status of the transaction
+	   Header: Authorization: Bearer <JWT>;
+	   Return: 200 {Status: Pending | Success | Failed}
+
+	3.4.  POST /payment/result/{txId}   --> NPCI callback with the final status (external caller)
+	   mTLS: NPCI client certificate
+	   Header: X-Signature: <NPCI signature of the body>
+	   Body: { status, txId, upiReferenceId, amount }
+	   Return: 200 only after committing the status to our DB (else NPCI retries)
+
+	   ⚠️Note:
+	   - No JWT here: JWT is for our users. NPCI is authenticated with mutual TLS + the body signature.
+
+
+4. Data Modelling
+--------------------------------------------------
+
+	Users  (SQL)
+		- userId	PK
+		- name
+		- mobileNumber
+		- upi-Id
+
+	BankDetails  (SQL)
+		- id        PK
+		- userId	FK
+		- upi-Id
+		- Bank Name
+		- accNumber
+
+	Payments    (SQL)
+		- txId       PK
+		- payerId
+		- payeeId
+		- amount
+		- status     Pending | Success | Failed  (holds the current status)
+		- idempotency-key    UNIQUE
+		- upiReferenceId     UNIQUE
+		- timestamp
+
+	PaymentAudit  (NoSQL)
+		- txId			PartitionKey
+		- status
+		- timestamp		TIMEUUID SortKey
+
+
+Using NoSQL for payments as the volume of data is high and we dont have requirements for a complex queries for this system.
+I only need to know the transactions (which can be my partition key) and their status flow.
+Using timestamp as the sortkey for ensuring unquiness pair of <Pk>-<SK>
+⚠️Note:
+	- havent kept payerId and payeeId in teh audio table as these entries were repeating and can be fetched from the transactions SQL table.
+	- Cassandra has a built-in column type for exactly that: TIMEUUID.
+			A TIMEUUID is a version 1 UUID (Universally Unique Identifier). Its 128 bits contain three parts:
+			┌──────────────────────────────┬────────────────┬──────────────────────────┐
+			│ timestamp (100-ns precision) │ clock sequence │ node ID (per machine)    │
+			└──────────────────────────────┴────────────────┴──────────────────────────┘
+			   → gives the TIME ORDER         → breaks ties     → different on each server
+
+	Sharding
+		- Users and BankDetails: not sharded (small data, one primary + replicas).
+		- Payments: sharded by userId using LOGICAL SHARDING (userId → hash % 8192 → node via a mapping table).
+		- txId = time + logical shard + counter → any txId routes straight to its shard.
+		- Payments keeps 3 months of data (partitioned by month); PaymentAudit keeps 1 year.
+
+4. High Level Desing
+--------------------------------------------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

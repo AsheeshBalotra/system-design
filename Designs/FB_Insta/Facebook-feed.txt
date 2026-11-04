@@ -1,0 +1,124 @@
+Requirements
+- User should be create a post
+- User should be able to see followers/groups posts
+- User should be able to follow/unfollow group/people
+
+
+Non Functioncal
+- Availability for feeds shared by folowers/trending
+- Conssitenct for user comments on post/feeds. 
+  After making a comment, it should be seen by the user if app refreshes.
+- fault tolerance for media upload for the attachments for the post.
+
+
+
+Core
+- User
+- Posts
+- TrendingPost
+- Feed
+- Followers
+
+API designs
+
+POST /posts/  --> 200
+	{
+		"userId"
+		"creationDate"
+		"attachments": boolean
+		"content"
+	}
+
+	if attachment is there , give a signed URL from S3 to upload
+
+GET /feed/{userID}  --> 200
+{
+	posts[]
+	trendingPost[]
+}
+
+
+POST /follow/{userId}  --> 200
+
+POST /unfollow/{userId}  --> 200
+
+
+Data Modeling
+
+DynamoDb or MongoDB 
+
+
+User
+- userId
+- followersCount
+- followingCount
+- userName
+- accountCreationDate
+
+how to should the list of followers and folowings
+
+Follower
+	- userId
+	- followerID (userName)
+	- followerName
+
+
+Following
+	- userId
+	- followingID (userName)
+	- followingName
+
+
+Post
+	- userId
+	- postId
+	- creationTime
+	- postHeading
+	- postLikeCount
+	- postCommentCount
+	- postContent_S3link
+	- PostAttachments_S3link
+
+Comments
+	- postId
+	- commentId
+	- commentUserId
+	- commentContent
+
+
+
+HLD:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,525 @@
+═══════════════════════════════════════════════════════════════════════════════════
+                    PAYMENTS APP (UPI) — DESIGN NOTES
+═══════════════════════════════════════════════════════════════════════════════════
+  Requirements: Payments-req.txt
+
+TABLE OF CONTENTS
+  1.  Requirements, estimates, entities 🌟🌟🌟
+  2.  APIs 🌟🌟
+        2.1 GET /search with a body  2.2 API mistakes  2.3 The NPCI callback (webhook)
+  3.  Payment flow, data ownership and write order 🌟🌟
+  4.  Idempotency — no double payments 🌟
+  5.  Slow NPCI result — hold the request, push, or poll? 🌟🌟
+        5.1 Why not hold the request open  5.2 Respond at once  5.3 Why not WebSocket
+        5.4 Industry  5.5 My choice: hybrid (Redis Pub/Sub for the short wait)
+  6.  Pending payments and reconciliation 🌟
+        6.1 Unknown is not failed  6.2 Reconciliation  6.3 Conflicts and the refresh button
+  7.  Data model and audit 🌟🌟
+        7.1 Audit key must be unique  7.2 Data-model mistakes  7.3 Audit: order, loss and CDC
+  8.  Scaling — sharding, txId, replication
+
+
+THE DESIGN ON ONE PAGE — revise this first
+  Flow       app → API gateway (TLS, JWT, rate limit) → Transaction Service → insert PENDING + Idempotency-Key in Payments
+             (Postgres) → call NPCI → respond 202 {txId, PENDING}. The app polls GET status with backoff (+ push notification).
+  Result     NPCI calls our webhook POST /payment/result/{txId} (mTLS + signature) → commit the status, THEN respond / ack.
+  Rules      One owner per table. Write the source of truth first, derived data after. The response follows the DB.
+  Retries    The app stores the Idempotency-Key BEFORE sending and reuses it. A duplicate key returns the existing
+             {txId, status}; same key + a different body → 422.
+  Timeouts   No answer from NPCI = UNKNOWN, never FAILED. Within ~30 s the callback + the client's polling settle most payments.
+             After that a reconciliation job (every few minutes, per shard, over a partial index of PENDING rows, per-row
+             backoff, rate-limited) asks NPCI. After max retries → NEEDS_REVIEW + DLQ; the daily settlement reconciliation decides.
+             A conditional update (WHERE status = 'PENDING') makes sure only one writer wins.
+  Scale      Payments sharded by payerId (logical shards: hash % 8192 → mapping table), partitioned by month.
+             txId = time + logical shard + counter → a txId alone finds its shard.
+  Replicas   Postgres synchronous replication with a quorum (ANY 1 of 2 standbys): strong consistency without blocking
+             on one dead replica. If the quorum is lost → fail the write, never fall back to async.
+  Audit      CDC from the Postgres WAL → Kafka → Cassandra (PaymentAudit: txId + TIMEUUID), idempotent by LSN.
+             The service never writes the audit itself.
+
+  How the mistakes are written:  Mistake → Why → ✅ Fix → Result
+
+
+───────────────────────────────────────────────────────────────────────────────────
+1. Requirements, estimates, entities 🌟🌟🌟
+───────────────────────────────────────────────────────────────────────────────────
+
+  1.1 REQUIREMENTS
+
+    ┌───────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────┐
+    │ What I did                                │ ✅ Fix / lesson                                                            │
+    ├───────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────┤
+    │ Dropped P2P by UPI ID ("send to friends") │ Map every verb in the prompt to an FR. A QR code just resolves to a UPI ID │
+    ├───────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────┤
+    │ No "check payment status" FR              │ A payment can stay PENDING → the user must see the result → FR 3           │
+    ├───────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────┤
+    │ "Not debited more than twice"             │ Say it precisely: EXACTLY ONCE, even when the client retries               │
+    ├───────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────┤
+    │ Status within 30 s                        │ p99 < ~5 s normally. Slow bank → show PENDING at once, resolve later       │
+    ├───────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────┤
+    │ No availability NFR                       │ ~99.99% uptime; degrade gracefully when the bank / UPI network is slow     │
+    ├───────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────┤
+    │ Daily limit moved BTL silently            │ It's regulatory → say "server-side check, skipping details for now"        │
+    └───────────────────────────────────────────┴────────────────────────────────────────────────────────────────────────────┘
+
+  1.2 ESTIMATES
+
+    ┌──────────────────────────────────────────┬─────────────────────────────────────────────────────────────────────────────────────┐
+    │ What I did                               │ ✅ Fix / lesson                                                                     │
+    ├──────────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────┤
+    │ Peak = 2× average                        │ Festivals / salary day → 3–5× → design for ~10K payments/s                          │
+    ├──────────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────┤
+    │ 1 payment = 1 DB write                   │ State changes + audit rows + idempotency record → ~4–6 writes → ~40–60K DB writes/s │
+    ├──────────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────┤
+    │ Reads = QR scans only → "writes > reads" │ + status polling (3–5 per payment) → reads ≈ 3–5× writes                            │
+    ├──────────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────┤
+    │ Retention = 2 years                      │ Regulator asks 10 years → 2 years hot DB + 8 years cheap archive                    │
+    └──────────────────────────────────────────┴─────────────────────────────────────────────────────────────────────────────────────┘
+    Note: ~40–60K/s is the total across Payments, audit and idempotency records. About 20K/s of it hits the Payments table
+    (an insert + an update per payment at ~10K payments/s) — that is the number used for sharding in section 8.
+
+  1.3 CORE ENTITIES
+
+    ┌──────────────────────────────────────┬───────────────────────────────────────────────────────────────────────────┐
+    │ What I did                           │ ✅ Fix / lesson                                                           │
+    ├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+    │ Only User + Payment                  │ + BankDetails (money lives in the bank; we store the user → account link) │
+    ├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────┤
+    │ Payment row overwritten → no history │ + PaymentAudit = append-only log of every status change                   │
+    └──────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────┘
+
+
+───────────────────────────────────────────────────────────────────────────────────
+2. APIs 🌟🌟
+───────────────────────────────────────────────────────────────────────────────────
+
+  2.1 GET /search WITH A BODY — issues and the fix
+
+    GET /search -> Payee UPI Name
+    {
+        "upi-id"
+        "mobile number"
+    }
+  Feedback received: "the UPI ID should be in a query param, not the body."
+
+  ISSUES
+    - GET with a body: the HTTP spec gives it no meaning → proxies, load balancers, CDNs, API gateways and client libraries
+      may drop it or reject the request, and caches key GET responses by URL only.
+    - Query param instead (GET /payees?mobile=9876543210): fixes the body problem but puts PII (Personally Identifiable
+      Information) in the URL → it is copied into load-balancer, gateway, CDN and app logs, browser history and analytics tools.
+    Rule: inputs of a GET go in the path or query string, and no PII or secrets in URLs. Query params are fine for
+    non-sensitive filters (GET /transactions?status=SUCCESS&page=2).
+
+  WHY POST IS BETTER HERE
+    - The identifier travels in the BODY → not written to URL logs or history (and encrypted by TLS like everything else).
+    - POST is acceptable for a READ when the input is sensitive or complex; it's a lookup, so retrying is still safe.
+    - Industry: UPI apps resolve a payee through NPCI's "validate address" call, a POST with the VPA in the body.
+    ┌───────────────────┬───────────────────────────────┬────────────────────────────┐
+    │ Option            │ Problem                       │ Verdict                    │
+    ├───────────────────┼───────────────────────────────┼────────────────────────────┤
+    │ GET + body        │ Body may be dropped/rejected  │ Broken                     │
+    ├───────────────────┼───────────────────────────────┼────────────────────────────┤
+    │ GET + query param │ PII ends up in logs / history │ Works, leaks personal data │
+    ├───────────────────┼───────────────────────────────┼────────────────────────────┤
+    │ POST + body       │ None for this use case        │ ✅ Use this                │
+    └───────────────────┴───────────────────────────────┴────────────────────────────┘
+
+  THE FIXED API
+    POST /payee/search
+    Authorization: Bearer <JWT>            ← caller identity from the token, never the body
+    { "upi-id": "asha@okhdfc" }            ← OR { "mobile number": "9876543210" } — exactly one
+
+    200 OK → { "payeeName": "ASHA SHARMA", "upiId": "asha@okhdfc" }
+    400 → neither or both fields sent      404 → no such UPI ID / mobile      429 → rate limit hit
+
+  2.2 API MISTAKES
+
+    ┌──────────────────────────────────────┬───────────────────────────────────────────────────────────────────────────────────────────┐
+    │ What I did                           │ ✅ Fix / lesson                                                                           │
+    ├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────┤
+    │ GET with a body                      │ POST /payee/search with the UPI ID in the body (2.1)                                      │
+    ├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────┤
+    │ senderId in the body                 │ Sender comes from the JWT. WHO you are = auth; WHAT you want = body                       │
+    ├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────┤
+    │ Thought amount in the body is unsafe │ TLS protects it in transit; it's the user's own choice; server re-checks merchant amounts │
+    ├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────┤
+    │ Response had no txId                 │ Return txId so the app can ask about THIS payment later                                   │
+    ├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────┤
+    │ No status API                        │ GET /payment/status/{txId}                                                                │
+    └──────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────┘
+
+  2.3 THE NPCI CALLBACK (WEBHOOK)
+
+    (1) The bank callback had no entry point
+      Mistake: NPCI's async callback arrow went straight into the Transaction Service.
+      Why:
+        - NPCI is outside our private network (VPC, Virtual Private Cloud) → it can't see internal service addresses.
+        - An open internal route would let anyone post "txn 123 = SUCCESS".
+      ✅ Fix: a public callback endpoint (webhook) through the API gateway: POST /payment/result/{txId} (spec D).
+         NPCI drawn outside the system boundary.
+      Result: one controlled public door → the gateway does TLS, authentication and rate limiting before forwarding.
+
+    (2) JWT on the callback endpoint
+      Mistake: spec D had "Authorization: Bearer <JWT>".
+      Why: JWTs are issued by our login service to our users. NPCI never logs in, so a JWT proves nothing about it.
+      ✅ Fix: mTLS (mutual TLS) + X-Signature header. Extra layers: IP allowlist, timestamp / nonce against replays.
+      Result: mTLS → both sides show certificates, so the caller is NPCI.
+         Signature → NPCI signs the body with its private key, we verify with its public key → body came from NPCI, unchanged.
+
+    (3) Callback body was only {status}
+      Mistake: the callback carried only the status (txId is already in the path).
+      Why: nothing to check against our row, and no NPCI-side ID for reconciliation or disputes.
+      ✅ Fix: body {status, amount, npciRefId}; store npciRefId in the Payments table together with the status.
+      Result:
+        - amount ≠ our row's amount → reject and flag (bug or tampering). A valid signature on a wrong payload is still wrong.
+        - npciRefId = RRN (Retrieval Reference Number, the 12-digit "UPI Ref No" on receipts) → used to query NPCI's status,
+           handle disputes (banks only know their ID) and match NPCI's daily settlement file.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+3. Payment flow, data ownership and write order 🌟🌟
+───────────────────────────────────────────────────────────────────────────────────
+
+  3.1 SERVICES AND DATA OWNERSHIP
+
+    (4) A separate Poll Service reading the Payments table
+      Mistake: a Transaction Poll Service read the Payments table that the Transaction Service writes.
+      Why:
+        - Two services depend on one table → a schema change in one silently breaks the other.
+        - Status rules (PENDING → SUCCESS allowed, SUCCESS → PENDING not) end up in two places and drift apart.
+        - The load doesn't justify a split: 20K reads/s vs 10K writes/s is the same order of magnitude.
+      ✅ Fix: merged polling into the Transaction Service. Renamed Search Service → User Service (it owns user data).
+      Result:
+        - One owner per table (not per DB server): only the owner writes and changes the schema.
+           Other services ask the owner, via its API or events.
+        - Reads scale with more instances + Postgres read replicas, no new service needed.
+        - Split reads out only when reads ≫ writes or need a different store (CQRS → Concepts/ElasticSearch.txt).
+
+  3.2 ORDER OF WRITES
+
+    (5) "Update status" as the first DB write
+      Mistake: the first Transaction Service → DB arrow was "update Tx status", before any row existed.
+      Why:
+        - Crash right after calling NPCI → money may have moved with NO record → reconciliation has nothing to find.
+        - A client retry would start a second payment → double debit.
+      ✅ Fix: insert {txId, PENDING, idempotencyKey} BEFORE calling NPCI.
+      Result: the PENDING row proves an attempt started → the reconciliation job finds rows stuck in PENDING and asks NPCI.
+         The idempotency key on that row is what stops a duplicate (section 4).
+
+    (6) Request to NPCI carried only {payeeId, amount}
+      Mistake: the payment request to NPCI sent our internal payeeId and the amount.
+      Why: NPCI (National Payments Corporation of India) doesn't know our internal IDs, so it can't route the money,
+         and without our txId the callback can't be matched back to our row.
+      ✅ Fix: send {txId, amount, payeeUpi, payerUpi}.
+      Result: NPCI routes on UPI IDs (it resolves them to banks); txId links NPCI's callback to our Payments row.
+
+    (7) Responding to the payer before committing the status
+      Mistake: the response to the payer came before "update status", so the user hears SUCCESS even if the DB write fails.
+      Why: the next poll reads the DB → PENDING → the system contradicts itself. Receipts, history and support tools
+         all read Payments, so nothing backs that SUCCESS.
+      ✅ Fix: commit the status → then respond.
+        - Commit failed → respond PENDING (the truth as far as our system knows).
+        - Don't acknowledge NPCI's callback (return 5xx) until the commit succeeds → NPCI retries the callback.
+        - Reconciliation job = checks rows still PENDING after ~30 s (section 6.2).
+      Result: the response never runs ahead of the DB; callback retries + reconciliation repair the row, and a conditional
+         update (section 6.3) makes a repeated callback or a racing reconciliation change nothing.
+      Risk of PENDING: the user thinks it failed and pays again → UI says "processing, don't retry" + same Idempotency-Key.
+      Rule: the response follows the DB. You can delay the truth with PENDING, never get ahead of it.
+      Rule for every write: source of truth first, derived data (audit, logs, caches, history) after (section 7.3).
+
+
+───────────────────────────────────────────────────────────────────────────────────
+4. Idempotency — no double payments 🌟
+───────────────────────────────────────────────────────────────────────────────────
+
+    (8) Rejected a retry with a duplicate Idempotency-Key
+      Mistake: "If the key already exists → REJECT the transfer call."
+      Why: The client retried because it never got the first answer. Rejecting it shows an error for a payment
+         that may have gone through → the user pays again.
+      ✅ Fix: Look up the existing row by the key and return THAT payment's {txId, status}. Read it from the primary.
+         Same key but a different body (e.g. another amount) → 422 Unprocessable Entity (client bug, not a retry).
+      Result: A retry gets the same answer as the first call, and NPCI is called only once.
+
+    (9) "txId is the primary key, so there are no duplicate retries"
+      Mistake: relying on the txId PK to stop duplicates.
+      Why: the server makes a NEW txId for every request, so a retry never collides with the first one.
+      ✅ Fix: a UNIQUE constraint on the idempotency key, with the row inserted (PENDING) before NPCI is called →
+         a retry's insert fails → return the existing txId + status. After sharding the constraint is UNIQUE(payerId, key),
+         so the check stays on one shard (section 8).
+
+    (10) The client loses the key in a crash
+      Mistake: the app generates the key in memory; after a crash it makes a NEW key and the retry pays twice.
+      ✅ Fix: the app stores the Idempotency-Key in its local database BEFORE sending and keeps it after a crash,
+         then reuses the same key on retry (a new key after a crash = a new payment). The key is a client-generated UUID
+         per payment intent, created once.
+
+    Retry vs pending:
+      - Retry = NO response arrived → resend the SAME POST with the SAME key.
+      - Pending = a response arrived (202 PENDING) → ask the status later; never start a new payment.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+5. Slow NPCI result — hold the request, push, or poll? 🌟🌟
+───────────────────────────────────────────────────────────────────────────────────
+
+  🤔 Q: NPCI's callback arrives ~20 s after the transfer request. What happens to the payer's HTTP request?
+
+  5.1 MY INITIAL THINKING — and why holding the request open fails
+
+    (a) CDC (Change Data Capture) on the status update → workers send the final result to the payer.
+        Problem: the payer's HTTP request still has to stay open until the result.
+
+    (b) Put NPCI's callbacks into Kafka / SQS → a consumer sends the result.
+        Problem: which server holds this payer's request? That needs a user → server mapping (like WhatsApp's connection
+        registry) → servers become STATEFUL. And a queue gives each message to ONE consumer → usually the wrong instance.
+
+    Holding the request open is what both ideas need, and it breaks at scale:
+      Problem: 10K transfers/s × 20 s = 200K requests held open at the same time.
+      - Thread-per-request servers (Tomcat ~200 threads) run out → would need non-blocking I/O (Netty, Spring WebFlux).
+      - Load balancer, gateway and mobile network all have idle timeouts (AWS ALB (Application Load Balancer): 60 s default).
+      - Connection drops → user sees an error and taps "pay" again → Idempotency-Key stops a double debit, but bad UX.
+
+  5.2 OPTION 2 — RESPOND AT ONCE, THE CLIENT LEARNS THE RESULT LATER
+
+    insert PENDING → call NPCI → return 202 Accepted {txId, PENDING} → app shows "Processing…"
+    → app polls GET /payment/status/{txId} every 2–3 s with backoff, or gets a push notification on the final status.
+    Result: nothing held open, no blocked threads, survives flaky mobile networks.
+
+    🤔 Q: How does polling work? Does the server hold the connection?
+    A: no. Each poll is a separate, short GET. The server reads the row and answers at once; nothing waits between
+       polls. The app polls with backoff (2 s, 2 s, 3 s, 5 s…), stops on SUCCESS / FAILED, gives up after ~30–60 s.
+       Long polling is different: the server HOLDS the request until something changes.
+
+    🤔 Q: What are 200 and 202?
+    A: both mean success. 200 OK = done, here's the result. 202 Accepted = accepted, still working, check back
+       (always return a way to track it, e.g. the txId).
+
+  5.3 WHY NOT A WEBSOCKET — how many updates does the client need, and for how long?
+
+    ┌──────────────────────────┬─────────────────────────────┬─────────────────────────────┬────────────────────────────────────┐
+    │ Pattern                  │ Updates per session         │ Use it for                  │ Examples                           │
+    ├──────────────────────────┼─────────────────────────────┼─────────────────────────────┼────────────────────────────────────┤
+    │ WebSocket                │ Many, continuous, both ways │ A live two-way event stream │ Chat (WhatsApp), live driver       │
+    │                          │                             │                             │ location (Uber), multiplayer games │
+    ├──────────────────────────┼─────────────────────────────┼─────────────────────────────┼────────────────────────────────────┤
+    │ SSE (Server-Sent Events) │ Many, server → client only  │ A live one-way feed         │ Stock tickers, live scores,        │
+    │                          │                             │                             │ LLM token streaming                │
+    ├──────────────────────────┼─────────────────────────────┼─────────────────────────────┼────────────────────────────────────┤
+    │ Polling (with backoff)   │ ONE final result,           │ A job / payment status      │ UPI apps, Stripe, Razorpay,        │
+    │                          │ a few seconds away          │                             │ order status                       │
+    ├──────────────────────────┼─────────────────────────────┼─────────────────────────────┼────────────────────────────────────┤
+    │ Push notification        │ One event, the app          │ Alert the user              │ "Payment received",                │
+    │ (FCM / APNs)             │ may be closed               │                             │ "order shipped"                    │
+    └──────────────────────────┴─────────────────────────────┴─────────────────────────────┴────────────────────────────────────┘
+    - FCM = Firebase Cloud Messaging (Android), APNs = Apple Push Notification service (iOS).
+    - A payment has exactly ONE final result, usually within seconds → a WebSocket (persistent connection, connection
+       registry, reconnect handling) to deliver one message is poor value.
+    See: Concepts/networking.txt §8.3
+
+  5.4 WHAT THE INDUSTRY DOES
+
+    - UPI apps (GPay, PhonePe, Paytm): "processing" screen + poll the status API with backoff; push notification on the
+       final status. The PSPs (Payment Service Providers = the app companies) call NPCI's check-status API for stuck rows.
+    - Stripe: payment returns status "processing" → client polls, or Stripe sends a webhook to the merchant's server.
+    - Razorpay / Juspay: docs say to poll the order-status API after a pending response.
+
+  5.5 MY CHOICE — HYBRID (the diagram returns 202 at once; the short wait below is the optional improvement)
+
+    - The transfer API waits briefly (~3–5 s). Most UPI payments finish within that → the user gets the final result at once.
+    - No result by then → return 202 {txId, PENDING} → app polls API C or receives a push notification.
+    - A slow payment (20 s) is covered by polling → still meets "status within 30 s".
+
+    🤔 Q: During the short wait, the callback can land on a DIFFERENT instance than the one holding the request. Do I need
+       a request → server mapping?
+    A: No. The waiting instance listens for its own txId. Two ways: poll its own DB every ~200 ms for up to 5 s (simple,
+       but extra DB reads), or Redis Pub/Sub (better): it SUBSCRIBEs to channel tx:{txId} and the callback handler
+       PUBLISHes there after the commit. A lost message → the client just polls.
+       - Pub/Sub, not a queue: Pub/Sub BROADCASTS to every subscriber → the right instance always gets it. A queue
+         (Kafka consumer group / SQS) hands each message to ONE consumer → usually the wrong instance.
+       - Subscribe BEFORE calling NPCI → otherwise a fast callback can publish before anyone is listening.
+
+    - Servers stay STATELESS: the Payments row is the only shared state. The callback updates it on any instance;
+      a poll reads it on any instance.
+    - CDC (idea 5.1a) still fits SIDE EFFECTS: audit row, push notification, analytics. Not answering a held request.
+
+  INTERVIEW LINE
+
+    "The transfer API waits up to ~3 s. If NPCI hasn't answered, it returns 202 with the txId and PENDING. The app polls
+     GET status with backoff, and we send a push notification when the final status is committed. Servers stay stateless,
+     because the Payments row is the single source of truth. No WebSockets: a payment has only one result to deliver."
+
+
+───────────────────────────────────────────────────────────────────────────────────
+6. Pending payments and reconciliation 🌟
+───────────────────────────────────────────────────────────────────────────────────
+
+  6.1 UNKNOWN IS NOT FAILED
+
+    🤔 Q: NPCI doesn't answer the payment request (timeout). What do I do?
+    A: (my answer, correct) keep the row PENDING and don't resend. A timeout means UNKNOWN, not failed.
+       NPCI's check-status API later tells the final status. Resending is only safe if the partner dedups on the same ID.
+
+    (11) Marked FAILED after 3 retries
+      Mistake: "Max retries 3 → mark the payment FAILED."
+      Why: 3 × "still pending" = still UNKNOWN. If the money moved, the user sees FAILED and pays again,
+         and a refund would give back money that really went through.
+      ✅ Fix: FAILED only when NPCI confirms it (FAILED, or "never received"). After max retries → NEEDS_REVIEW
+         + DLQ (dead-letter queue) → ops alert; the daily settlement reconciliation decides.
+      Result: The system never guesses an outcome for money.
+
+  6.2 RECONCILIATION
+
+    🤔 Q: What does reconciliation mean?
+    A: comparing my records with the system that actually moved the money (NPCI / banks) and fixing differences.
+       - Status reconciliation: ask NPCI about rows stuck in PENDING (timeouts, lost callbacks).
+       - Settlement reconciliation: once a day, match every payment against NPCI's settlement file.
+
+    (12) Only a cron job every 4 hours
+      Mistake: One cron job for all PENDING rows, every 4 hours, scanning the whole table.
+      Why: A payment that succeeded at 10:01 shows PENDING until 14:00 → the shopkeeper waits 4 hours. And a plain
+         "find old PENDING rows" query would scan the whole (huge) Payments table.
+      ✅ Fix: make the reconciliation job the MAIN path after the first ~30 s, but frequent and cheap:
+         - Within 30 s the callback and the client's polling settle most payments; the job only handles what is left.
+         - Payments gets lastUpdateTime, attempts and nextCheckAt, plus a PARTIAL INDEX on PENDING rows only
+           (CREATE INDEX ... ON payments (nextCheckAt) WHERE status = 'PENDING'). Rows leave the index when they resolve,
+           so it stays tiny and the job's query is a small range scan, never a full table scan.
+         - Every few minutes, per shard, on a replica, in small batches: pick PENDING rows that are due
+           (nextCheckAt <= now) → ask NPCI through a rate limiter → hand the result to the Transaction Service
+           (the table's owner). Final → conditional update. Still pending → attempts + 1 and
+           nextCheckAt = now + a longer gap (e.g. 5 min → 15 min → 1 h → 4 h, with jitter).
+         - The job may enqueue the txIds into SQS for status-check workers to pull (parallelism + one shared rate limit),
+           or call NPCI itself. SQS is optional; the row itself says what is due, so no message can be lost.
+         - After max attempts → NEEDS_REVIEW + DLQ (see 6.1).
+      Result: A lost callback resolves in minutes to hours, well inside the "resolve within 1 day" requirement and RBI's
+         (Reserve Bank of India) T+1 deadline. A late callback still updates the DB on its own, and a payment that resolves
+         meanwhile is skipped. NPCI is protected by the rate limit and the backoff.
+
+    🤔 Q: Do I need a separate "pending" database fed by CDC so the job doesn't scan the whole table?
+    A: no. A partial index on PENDING rows gives the same small scan inside the same database. A CDC-fed copy adds a
+       pipeline, lag, and delete handling when a row resolves, and a safety net should not depend on another system
+       that can fail.
+
+    🤔 Q: Are SQS and Kafka push or pull?
+    A: both PULL: workers long-poll (SQS ReceiveMessage, Kafka poll()) → they control their own rate.
+       SNS and webhooks PUSH. SQS → Lambda only looks like push: AWS runs the poller for you.
+
+  6.3 CONFLICTS AND THE REFRESH BUTTON
+
+    🤔 Q: The callback and a status check update the same row at the same time. What stops a conflict?
+    A: a conditional update (compare-and-set):
+         UPDATE payments SET status = 'SUCCESS' WHERE tx_id = 123 AND status = 'PENDING';
+       - The DB runs the two updates one after the other. The first gets "1 row changed", the second "0 rows".
+       - Only the caller with "1 row changed" does the side effects (audit, notification) → no duplicates,
+          and a final status can never flip back.
+
+    🤔 Q: Do apps expose an API to refresh a pending payment?
+    A: no new endpoint. GET status reads the DB; if the row is PENDING, older than ~2 min and not checked in the
+       last 30 s, the service queues an NPCI status check. Users never call NPCI directly.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+7. Data model and audit 🌟🌟
+───────────────────────────────────────────────────────────────────────────────────
+
+  7.1 AUDIT KEY MUST BE UNIQUE (partition key + sort key)
+
+    - In Cassandra / DynamoDB, partition key + sort key together = the PRIMARY KEY → it must be UNIQUE per row.
+    - A write with the same partition + sort key hits the SAME row → it OVERWRITES the old values (upsert, last write wins).
+    - So a log table (e.g. PaymentAudit) needs a key part that is different for every entry, or its history collapses into one row.
+    - PaymentAudit key: txId (partition) + timestamp (sort) → 2 writes in the SAME ms (timeout job + bank callback)
+       → same key → one row overwritten.
+    ✅ Fix: sort key = TIMEUUID (Cassandra type: time + node ID + clock sequence) → unique AND time-ordered → both rows kept.
+       DynamoDB: "<timestamp>#<random id>" or ULID / UUIDv7.
+    Note: the audit log only RECORDS both events. Which status WINS is decided on the Payments table (SQL).
+    See: Concepts/Cassandra.txt §3.1 (primary key) and §3.2 (TIMEUUID)
+
+  7.2 DATA-MODEL MISTAKES
+
+    ┌────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────┐
+    │ What I did                                                     │ ✅ Fix / lesson                                                              │
+    ├────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+    │ Removed the Payments table                                     │ Status by txId + idempotency check need a Payments row (SQL)                 │
+    ├────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+    │ Audit key = (payerId, txId); sort by txId, timestamp or status │ Key = txId (partition) + TIMEUUID (sort) → unique AND time-ordered (7.1)     │
+    ├────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────┤
+    │ Redis lock for the audit collision                             │ DIVERSION: append-only log has no conflict. Problem = UNIQUENESS, not a race │
+    └────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────┘
+
+  7.3 AUDIT: ORDER, LOSS AND CDC
+
+    (13) Audit row written before the status update
+      Mistake: "write PaymentAudit" came before "update Payments status".
+      Why: audit write succeeds, status update fails → audit says SUCCESS, Payments says PENDING.
+        - The status poll and the history contradict each other.
+        - Reconciliation reads Payments, sees PENDING, and may act on a payment that already succeeded.
+      ✅ Fix: update Payments (source of truth) first, then write the audit row.
+      Result: if the audit write fails now, the audit row is only MISSING, never WRONG, and it can be rebuilt from Payments.
+
+    (14) "Okay to lose a few seconds of audit"
+      Mistake: Async audit write from the Transaction Service; losing a little on a crash is fine.
+      Why: Payments keeps 90 days, audit keeps 1 year → after day 90 the audit is the ONLY record. A regulated
+         payments system can't lose it.
+      ✅ Fix: CDC: Postgres WAL (write-ahead log) → Debezium → Kafka → audit consumer → Cassandra.
+         The consumer writes idempotently, keyed by the LSN (Log Sequence Number), because CDC delivers at least once.
+      Result: Committed → in the WAL → always delivered. The service writes only to Postgres.
+
+    (15) Answered "archive to S3" for the loss problem
+      Mistake: Suggested archiving to S3 when asked how not to lose audit rows.
+      Why: Archiving solves COST (old data on cheap storage). A row that was never written can't be archived.
+      ✅ Fix: Loss → CDC (above). Cost → archive old audit to S3 / Glacier. Two different problems, two tools.
+
+    🤔 Q: Why is CDC better than the service writing the audit itself?
+    A: writing to two databases can't be atomic (the dual-write problem). With CDC the service makes ONE write:
+       - a crash after the commit loses nothing; Cassandra being down doesn't slow or fail payments;
+       - the WAL keeps the real commit order; Kafka can be replayed and feed more consumers (notifications).
+       Costs: more infrastructure, a few seconds of lag, at-least-once delivery.
+
+
+───────────────────────────────────────────────────────────────────────────────────
+8. Scaling — sharding, txId, replication
+───────────────────────────────────────────────────────────────────────────────────
+
+    (16) Used the total storage (× 3 replicas) to decide on sharding
+      Mistake: "146 TB/year × 2 years × 3 RF = 900 TB" as the sharding number.
+      Why: Replicas each hold a FULL copy → they don't split data. What matters is what ONE node must hold.
+      ✅ Fix: Per node: ~0.5–1 KB per Payments row × 200M/day × 90 days ≈ 9–18 TB. Keep only 3 months hot in Postgres,
+         1 year of audit in Cassandra.
+      Result: The decision is based on the real limit of one machine (a few TB comfortable, Aurora max 128 TB).
+
+    (17) "Queries are simple, so no sharding"
+      Mistake: Thought simple queries mean one DB is enough.
+      Why: Sharding depends on LOAD and SIZE, not query complexity: ~20K writes/s at peak on the Payments table (insert + update per payment, see 1.2)
+         + 9–18 TB is at the edge of one primary, with no headroom for festival traffic.
+      ✅ Fix: Shard Payments. Simple key lookups are what make sharding EASY.
+
+    (18) Sharded Payments by month
+      Mistake: Shard key = month of the timestamp.
+      Why: Every new payment has this month's date → 100% of writes hit ONE shard (hot shard). Writes don't scale.
+      ✅ Fix: Shard by payerId (userId from the JWT). Inside each shard, PARTITION by month → drop old months cheaply.
+         Not payeeId: a big merchant receives millions of payments → hot shard.
+      Result: Writes spread across all shards, and the idempotency check stays on one shard: UNIQUE(payerId, key) (section 4).
+
+    (19) Kept txId as a random UUID, with a node number and consistent hashing
+      Mistake: Random UUID txId; then "node number in the ID" + "consistent hashing assigns users to nodes".
+      Why: The NPCI callback and the status checks only know the txId. A random UUID says nothing about its shard
+         → ask every shard. A NODE number goes stale when consistent hashing moves users to a new node.
+      ✅ Fix: txId = time + LOGICAL shard + counter (Snowflake / Instagram style). Logical shard = hash(userId) % 8192,
+         fixed forever; a mapping table says which node holds each logical shard.
+      Result: Any txId routes straight to its shard, and adding nodes never breaks old txIds.
+      See: Concepts/databases.txt 9.3 (logical shards), 9.4 (distributed ID generation)
+
+    (20) Used Kafka terms for Postgres replication
+      Mistake: "min ISR, acks = all" for the Payments DB.
+      Why: The idea was right, the words were Kafka's. Waiting for ALL replicas blocks every write if one replica is down.
+      ✅ Fix: Postgres synchronous replication with a quorum: ANY 1 of 2 replicas, synchronous_commit = on.
+      Result: A committed payment is on two machines' disks, and one replica can fail without stopping payments.
+      - Why payments need strong consistency: a payment the user was told "success" for must never be lost or read stale
+         after a crash or failover, or money moves with no record. Waiting for ALL replicas guarantees that but one dead
+         replica stops every payment; a quorum (2 of 3) keeps it strong and tolerates one failure.
+         If the quorum is lost → fail the write (503) and let the client retry with its idempotency key; never fall back to async.
+      - The general terms: N = copies of the data, W = copies that must acknowledge a write, R = copies a read consults.
+         Majority quorum = ⌊N/2⌋ + 1 (2 of 3). W + R > N → every read sees the latest write.
+         Example: N = 3, W = 2 → one node can be down and writes still succeed, with every acknowledged write on 2 machines.
+      - Same idea, different names: Kafka acks = all waits for all IN-SYNC replicas (the ISR) with min.insync.replicas as the
+         floor; Postgres uses ANY k of the standbys; Cassandra uses the QUORUM consistency level.
+      See: Concepts/databases.txt Part 8 (strong consistency vs fault tolerance, quorum)
