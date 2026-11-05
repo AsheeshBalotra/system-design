@@ -112,7 +112,7 @@ decisions, and corrections from working through this design.
 
 
 ───────────────────────────────────────────────────────────────────────────────────
-7. OPEN ITEMS STILL PENDING (as of last review)
+5. OPEN ITEMS STILL PENDING (as of last review)
 ───────────────────────────────────────────────────────────────────────────────────
   - Redis-down fail-open/fail-closed: not yet explicitly decided (Section 4)
   - IP address field: not yet removed or justified

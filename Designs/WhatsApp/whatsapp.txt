@@ -1,72 +1,72 @@
 WHATSAPP SYSTEM DESIGN
 
 Numbers for the design
-	- 500M DAU
-	- Average user sends ~40 messages/day, receives roughly the same
-	- Peak concurrent connections: ~150M users online simultaneously at peak
-	- Average message size: ~100 bytes (text)
+    - 500M DAU
+    - Average user sends ~40 messages/day, receives roughly the same
+    - Peak concurrent connections: ~150M users online simultaneously at peak
+    - Average message size: ~100 bytes (text)
 
 Total messages
-	- 20,000M/day = 20B messages/per day
-	- Size of incoming messages: 2000B bytes/day = 2 TB / per day
-	- total chats stored for 1 years = 700 TB/ per day
-	- write: 150m x 40 messages/per day = 6B messages/per day = 60K write/sec
-	- read: around 3 times write = 180k reads/ sec
+    - 20,000M/day = 20B messages/day
+    - Size of incoming messages: 2,000B bytes/day = 2 TB/day
+    - total chats stored for 1 year = ~730 TB
+    - write: 20B messages/day = ~200K writes/sec
+    - read: around 3 times write = ~600K reads/sec
 
 
 Requirements
-	- Users can send and receive one-on-one messages
-	- Users can send/receive messages in group chats
-	- Messages are delivered even if the recipient is offline
-	- Delivery/read receipts: Extra requirement but worht noticing
+    - Users can send and receive one-on-one messages
+    - Users can send/receive messages in group chats
+    - Messages are delivered even if the recipient is offline
+    - Delivery/read receipts: Extra requirement but worth noting
 
 
 NON functional requirements
-	- Messages should be sent in low latency
-	- Hihg availability for the sytem over consistnecy
-	- Messages ordering guranteee
+    - Messages should be sent in low latency
+    - High availability for the system over consistency
+    - Message ordering guarantee
 
 
 CORE ENTITIES
-	- Sender/User
-	- Receiver
-	- chat
-	- group-chat
+    - Sender/User
+    - Receiver
+    - chat
+    - group-chat
 
 
 API
 
 - WS /message -> Http 200
 {
-	chatId
-	sender
-	receiver
-	message
-	timestamp
+    chatId
+    sender
+    receiver
+    message
+    timestamp
 }
 
-- POST createGroup		--> http 200
+- POST createGroup      --> http 200
 {
-	admin
-	groupId
-	group Name
-	members[]: list of members in the group chat
-	creationTime
+    admin
+    groupId
+    group Name
+    members[]: list of members in the group chat
+    creationTime
 }
 
-- POST /groupMessage		-- http200
+- POST /groupMessage        -- http200
 {
-	groupId
-	senderId
-	message
-	timestamp
+    groupId
+    senderId
+    message
+    timestamp
 }
 
 
 DATA MODELLING
 
 User
-- userId	PK
+- userId    PK
 - name
 - age
 - dob
@@ -77,7 +77,7 @@ User
 Chat
 - senderID
 - receiverId
-- chatId		partitionKey
+- chatId        partitionKey
 - message
 - timeOfMessage
 
@@ -88,32 +88,18 @@ GroupChat
 - timeOfMessage
 
 Group
-- groupId		PK
+- groupId       PK
 - admin
 - membersList
 - createdAt
 - groupName
 
 
-
-
 Things to know and use
 - Server sent events
 - Web sockets
 - Redis Pub/Sub (know the limit of topics you can have) Topic per user at high scale is not optimal
-- Https 1.1
-- Thousands of websocket connect help per server.
+- HTTP/1.1
+- Thousands of WebSocket connections held per server.
 - Message persistence & delivery
 - Reconnect storms (server dies → all its connections reconnect at once) → jitter
-
-
-
-
-
-
-
-
-
-
-
-

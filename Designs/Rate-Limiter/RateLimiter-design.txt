@@ -1,15 +1,14 @@
 RATE LIMITER
 
 
-Functional Requiremnts
- - User shold not be able to hit an endpoint more than X time/minute
+Functional Requirements
+ - User should not be able to hit an endpoint more than X times/minute
  - User should be informed with error if it exceeds the rate
- - Block requests to sever on exceeding the rate
+ - Block requests to server on exceeding the rate
 
 Non Functional Requirements
  - Adding rate limiter should not add more latency in the system
  - Rate limiter should prefer consistency over availability
- - 
 
 
 Core Entities
@@ -19,14 +18,14 @@ Core Entities
 
 API
 
-POST /v1/apiRquest --> 200
+POST /v1/apiRequest --> 200
 {
-	
+
 }
 
-Databse Modelling
+Database Modelling
 Rate
- - clientId 
+ - clientId
  - IP address
  - API Endpoint
  - Count

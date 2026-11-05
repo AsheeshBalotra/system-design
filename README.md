@@ -2,9 +2,88 @@
 
 My system design notes from preparing for software engineering interviews, revised and built up over time.
 
-- **[Concepts](Concepts/)**: the building blocks, such as Kafka, Redis, Cassandra, networking and security.
-- **[Designs](Designs/)**: case studies, each in its own folder.
+- **[Concepts](Concepts/)** explain the building blocks, such as Kafka, Redis and JWT.
+- **[Designs](Designs/)** apply those building blocks to real systems, such as WhatsApp and Uber.
 
-## Viewing the diagrams
+## Where to start
 
-`.excalidraw` files are editable diagrams. Open them at [excalidraw.com](https://excalidraw.com) using **Open** from the menu. Some designs also include a `.png` you can view directly on GitHub.
+| If you want to... | Go to |
+|---|---|
+| Work out how to approach an interview question | [HLD-Category](Concepts/HLD-Category.txt) |
+| Estimate scale and capacity | [numbers](Concepts/numbers.txt) |
+| Understand one technology | Its file in the [Concepts](#concepts) table |
+| See a full design worked through | [Payments](Designs/Payments/) or [WhatsApp](Designs/WhatsApp/) |
+| Revise quickly | The 🔥 cheat sheet at the top of most files |
+
+## Repo structure
+
+```
+system-design/
+├── Concepts/                 One file per topic
+├── Designs/                  One folder per system, with its notes and diagrams
+├── HLD-Prep-Kiro.md          My session tracker (personal, may be out of date)
+└── prep-claude-context.md    My context file for prepping with Claude (personal)
+```
+
+## Reading the notes
+
+| Symbol | Meaning |
+|---|---|
+| 📚 | Table of contents |
+| 🔥 | One-page cheat sheet |
+| 🌟 | Important topic (more stars means more important) |
+| 🎯 | Interview one-liner |
+| 🤔 💡 | Question and answer |
+| ✅ ⚠️ ❌ | What it gives, the risk, when not to use it |
+| 📍 | Where else this is covered |
+
+## Concepts
+
+A suggested reading order, from top to bottom.
+
+| Area | File | What it covers |
+|---|---|---|
+| Approach | [HLD-Category](Concepts/HLD-Category.txt) | 10 common problem types and the techniques for each |
+| Approach | [numbers](Concepts/numbers.txt) | Capacity estimation, latency numbers, base62 |
+| Networking | [networking](Concepts/networking.txt) | How to approach a design, HTTP, REST, CDN, GraphQL, gRPC, SSE, WebSockets, load balancers, API gateways |
+| Storage | [databases](Concepts/databases.txt) | ACID, indexes, SQL vs NoSQL, S3, replication, sharding, 2PC, CDC |
+| Storage | [Cassandra](Concepts/Cassandra.txt) | Wide-column databases, key design, consistency, Cassandra vs DynamoDB |
+| Caching | [Redis_Cache](Concepts/Redis_Cache.txt) | Redis data types, cluster, failover, distributed locks, caching strategies |
+| Messaging | [Kafka](Concepts/Kafka.txt) | Partitions, consumer groups, durability, delivery guarantees, idempotency |
+| Messaging | [Amazon_SQS](Concepts/Amazon_SQS.txt) | Visibility timeout, FIFO queues, dead-letter queues, failure scenarios |
+| Search | [ElasticSearch](Concepts/ElasticSearch.txt) | Inverted indexes, relevance scoring, keeping search in sync, CQRS |
+| Security | [TLS_JWT_Security](Concepts/TLS_JWT_Security.txt) | Encryption, hashing, signatures, the TLS handshake, login flow, JWT, refresh tokens |
+
+## Designs
+
+Each design is worked through in the same order:
+
+**Requirements → Estimates → Core entities → APIs → Data model → HLD diagram → Deep dives**
+
+### In depth
+
+These have detailed notes on the hardest parts of the problem.
+
+| System | Main focus | Files |
+|---|---|---|
+| [Payments](Designs/Payments/) (UPI-style, like Google Pay) | No double payments, slow bank responses, reconciliation, audit, sharding | [Requirements](Designs/Payments/Payments-req.txt) · [Notes](Designs/Payments/Payments-notes.txt) · [Diagram](Designs/Payments/Payments-HLD.png) |
+| [WhatsApp](Designs/WhatsApp/) | WebSocket connections, cross-server delivery, offline messages, push notifications, Cassandra | [Requirements](Designs/WhatsApp/whatsapp.txt) · [Notes](Designs/WhatsApp/whatsapp-notes.txt) · [Diagram](Designs/WhatsApp/Whatsapp-hld.png) |
+| [YouTube](Designs/YouTube/) | Video storage, transcoding pipeline, codecs, adaptive bitrate streaming, CDN | [Requirements](Designs/YouTube/Youtube-requirement.txt) · [Notes](Designs/YouTube/youtube-concepts.txt) · [Diagram](Designs/YouTube/YT-HLD.png) |
+| [Uber](Designs/Uber/) | Finding nearby drivers: geohash, quadtree, PostGIS, Redis GEO | [Requirements](Designs/Uber/uber-requirements.txt) · [Notes](Designs/Uber/Uber-notes.txt) · [Diagram](Designs/Uber/uber-screenshot.png) |
+| [Facebook / Instagram feed](Designs/Facebook-Instagram/) | Push vs pull feeds, the celebrity problem, sharding, Kafka fan-out workers | [Requirements](Designs/Facebook-Instagram/Facebook-feed.txt) · [Notes](Designs/Facebook-Instagram/Feed-notes.txt) · [Excalidraw](Designs/Facebook-Instagram/facebook-feed.excalidraw) |
+| [Rate Limiter](Designs/Rate-Limiter/) | Five limiting algorithms compared, key scoping, what happens when Redis fails | [Requirements](Designs/Rate-Limiter/RateLimiter-design.txt) · [Algorithms](Designs/Rate-Limiter/RateLimiter-algorithms.txt) · [Notes](Designs/Rate-Limiter/RateLimiter-discussion-notes.txt) · [Diagram](Designs/Rate-Limiter/RateLimiter-hld.png) |
+
+### First pass
+
+These cover the requirements, APIs and data model, with some HLD notes.
+
+| System | Main focus | Files |
+|---|---|---|
+| [TicketMaster](Designs/TicketMaster/) | Preventing double booking, reservations, distributed locks | [Design](Designs/TicketMaster/ticketmaster.txt) |
+| [Dropbox](Designs/Dropbox/) | Large file uploads: chunks, multipart upload, presigned URLs | [Design](Designs/Dropbox/dropbox.txt) |
+| [Tinder](Designs/Tinder/) | Profiles, swipes, matches, nearby users | [Design](Designs/Tinder/tinder.txt) · [Excalidraw](Designs/Tinder/tinder.excalidraw) |
+| [LeetCode](Designs/LeetCode/) | Problem listing, code submission, rankings | [Design](Designs/LeetCode/leetcode.txt) · [Excalidraw](Designs/LeetCode/leetcode.excalidraw) |
+
+**Not designed yet:** distributed cache or key-value store, search and autocomplete, notifications, URL shortener.
+
+**Viewing diagrams:** "Diagram" links open a PNG on GitHub. To open an `.excalidraw` file, download it and load it at [excalidraw.com](https://excalidraw.com). The editable source for each PNG is in the same folder.

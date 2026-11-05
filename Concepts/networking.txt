@@ -21,12 +21,12 @@
        8.2   WebSockets                            + disadvantages
        8.2.5 Webhooks                              server → server push, where used, benefits
        8.3   Long polling vs SSE vs WebSocket 🌟🌟         + which one to pick (how many updates, how long)
-       8.4   WebRTC (study later)
+       8.4   WebRTC (not covered yet)
        8.5   The decision rule 🌟
   9.   Load balancers
        9.1   API gateway 🌟                        vs load balancer
-  10.  Caching → moved to Redis_Cache.txt (Part E)
-  11.  TLS + JWT / Auth → moved to TLS_JWT_Security.txt
+  10.  Caching → see Redis_Cache.txt (Part E)
+  11.  TLS + JWT / Auth → see TLS_JWT_Security.txt
 
 🔥 CHEAT SHEET (one page)
   🔹 Interview flow: requirements (functional / non-functional, top 3) → entities → APIs → data model → HLD → deep dives.
@@ -50,8 +50,8 @@ What is a "node"?
     "Database node" = one server running the database; "cache node" = one server running Redis; "app node" = one server running your application code.
 
 Application type
-  1. Data heavy applications like Instagram, Whatsapp graph
-  2. Compution intesive app. Like Photo editing, video editing
+  1. Data heavy applications like Instagram, WhatsApp graph
+  2. Computation-intensive apps, like photo editing, video editing
 
 
 ═══════════════════════════════════════════════════════════════════════════════════
@@ -338,7 +338,7 @@ Upgrade HEADER (the WebSocket handshake — ties directly to Section 8.3's table
       🔹 Over-fetching — you get the whole user object even if you only need the name.
       🔹 Under-fetching / N+1 — to build one screen you may call /user, then /user/orders, then /orders/items... multiple round trips.
 
-    Eg: Amamzon S3, Twitter/X
+    E.g. Amazon S3, Twitter/X
 
 ───────────────────────────────────────────────────────────────────────────────────
 7.1.5 CDN (Content Delivery Network) — HTTP Caching at the Network Edge 🌟🌟
@@ -810,7 +810,7 @@ gRPC shines in microservices architectures where services need to communicate ef
     🔹 Simple: plain HTTPS, no long-lived connection like SSE / WebSocket, and the sender keeps no state per receiver.
   ⚠️ RULES: it is a public URL → authenticate the sender (signature header + mTLS, not a user JWT); the sender retries → make it
      idempotent; return 200 only after committing; keep a fallback status check, because webhooks can be lost.
-  📍 Worked example: Designs/Payments/Payments-notes.txt §4 (the NPCI callback).
+  📍 Worked example: Designs/Payments/Payments-notes.txt §2.3 (the NPCI callback).
 
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -904,7 +904,7 @@ gRPC shines in microservices architectures where services need to communicate ef
 
 
 ───────────────────────────────────────────────────────────────────────────────────
-8.4 WebRTC: Peer-to-Peer Communication [Study Later]
+8.4 WebRTC: Peer-to-Peer Communication (not covered yet)
 ───────────────────────────────────────────────────────────────────────────────────
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -976,14 +976,14 @@ EXAMPLES: AWS API Gateway | Kong | Apigee | NGINX | Zuul (Netflix)
 
 
 ═══════════════════════════════════════════════════════════════════════════════════
-                    SECTION 10 — CACHING   → MOVED
+                    SECTION 10 — CACHING   → SEE Redis_Cache.txt
 ═══════════════════════════════════════════════════════════════════════════════════
 Caching notes now live in the Redis notes: Concepts/Redis_Cache.txt (Part E, Section 10)
   (strategies, eviction policies, invalidation, penetration / avalanche / stampede deep dive)
 
 
 ═══════════════════════════════════════════════════════════════════════════════════
-                    SECTION 11 — TLS  &  SECTION 12 — JWT / AUTH   → MOVED
+                    SECTION 11 — TLS  &  SECTION 12 — JWT / AUTH   → SEE TLS_JWT_Security.txt
 ═══════════════════════════════════════════════════════════════════════════════════
 TLS in one line: encrypts + authenticates client↔server traffic — an asymmetric handshake (verified via the server's certificate) agrees on a session key, then fast symmetric crypto (AES) encrypts the data.
 These sections now live in their own file: Concepts/TLS_JWT_Security.txt

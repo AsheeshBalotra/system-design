@@ -1,57 +1,54 @@
-DropBox HLD
+Dropbox HLD
 
 
 1. Requirements
 Functional Requirements
-- User should be able to crete / upload a file.
+- User should be able to create / upload a file.
 - User should be able to share the link of the file
 - User should be able to provide access controls for file update.
-- Mulitple user can udate the file and file should stay in sync
+- Multiple users can update the file, and the file should stay in sync
 
-Non functional requirements
-- Edit must be seen to others, so consistent is important. (Consistency >> Availablity)
-
-
+Non-functional requirements
+- Edits must be seen by others, so consistency is important. (Consistency >> Availability)
 
 
-2.Core Entities
-	User
-	File
-	AccessControls for the file
-	Sync
+2. Core Entities
+    User
+    File
+    AccessControls for the file
+    Sync
 
 
 3. API Interface
-
 
 
    GET readFile(filename) /dropbox/file/read/{filename}
 
    POST createFile /dropbox/create/files
    {
-	   	"userId": int
-   		"filetype": String
-   		"enableSharing": Boolean
-   		"ReadAccess": Set
-   	  	"WriteAccess": Set
-   	  	"FileContent": String
+        "userId": int
+        "filetype": String
+        "enableSharing": Boolean
+        "ReadAccess": Set
+        "WriteAccess": Set
+        "FileContent": String
    }
 
    PUT updateFile(fileName) /dropbox/edit/{fileName}
    {
-	   	"userId": int
-   		"filetype": String
-   		"content": String
+        "userId": int
+        "filetype": String
+        "content": String
    }
 
 
    PUT updateFileAccessControl(fileName) /dropbox/updateAccess/{fileName}
    {
-	   	"userId": int
-   		"filetype": String
-   		"enableSharing": Boolean
-   		"ReadAccess": Set
-   	  	"WriteAccess": Set
+        "userId": int
+        "filetype": String
+        "enableSharing": Boolean
+        "ReadAccess": Set
+        "WriteAccess": Set
    }
 
    GET getSharedLink(fileName)  /dropbox/share/{fileName}
@@ -60,72 +57,27 @@ Non functional requirements
 4. Data Modeling
 
 
-	(SQL) Table1: 
-		FileId PrimaryKey
-		FileName
-		FileType
-		EnableSharing
-		ReadAccess
-		WriteAccess
-	
-	(MongoDB) Table2 ??? : (i feel there wont be much duplcate records, we can keep it in one table.)
-		FileId PrimaryKey
-		Content 
+    (SQL) Table1:
+        FileId PrimaryKey
+        FileName
+        FileType
+        EnableSharing
+        ReadAccess
+        WriteAccess
 
-
+    (MongoDB) Table2 ??? : (I feel there won't be many duplicate records, so we can keep it in one table.)
+        FileId PrimaryKey
+        Content
 
 
 5. HLD
 
-
-
-
-
+(No diagram yet.)
 
 
 --------------------------------------------------------------------------------------------------------------
 
-Main thing here is the 50gb gfile upload support with tolerance support 
-	- chunks
-	- multi upload
-	- pre signed urls
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+The main thing here is 50 GB file upload with fault tolerance:
+    - chunks
+    - multi upload
+    - pre signed urls

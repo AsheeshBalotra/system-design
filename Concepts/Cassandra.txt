@@ -155,7 +155,7 @@ PART A — CASSANDRA BASICS
 
   WHY IT'S CALLED "WIDE-COLUMN" — Cassandra's internal view:
     Cassandra stores the whole partition as ONE GIANT ROW of "cells";
-    🔹 🔹 🔹 each cell's name = (sort key value, column name): this is how Casandra/Dynamo internally stores it
+    🔹 each cell's name = (sort key value, column name): this is how Cassandra/Dynamo internally stores it
       Partition user_42
         (timestamp=100, sender_id)  → "user_7"
         (timestamp=100, text)       → "hi"

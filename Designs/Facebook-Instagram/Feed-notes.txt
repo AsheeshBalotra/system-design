@@ -137,7 +137,7 @@ Users       -> replicas mainly for AVAILABILITY, not scale
 
 
 ====================================================================
-7. FEED COMPUTATION — PUSH vs PULL, AND THE CELEBRITY HOT-KEY PROBLEM
+6. FEED COMPUTATION — PUSH vs PULL, AND THE CELEBRITY HOT-KEY PROBLEM
 ====================================================================
 
 THE CORE PROBLEM
@@ -191,7 +191,7 @@ TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
   all for their feed.
 
 
-7.1 PUSH PATH — STEP BY STEP (regular accounts, <10K followers)
+6.1 PUSH PATH — STEP BY STEP (regular accounts, <10K followers)
 ------------------------------------------------------------------
 
   1. User posts -> Post Service writes post to Posts table (source of truth)
@@ -223,7 +223,7 @@ TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
   (c) parallel workers dividing the batch across many pipelines at once.
 
 
-7.2 WHY PULL FOR CELEBRITIES (no fan-out on write at all)
+6.2 WHY PULL FOR CELEBRITIES (no fan-out on write at all)
 ------------------------------------------------------------------
 
   When a celebrity posts:
@@ -247,12 +247,12 @@ TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
     WRITES to millions of separate keys.
 
 
-7.3 THE CELEBRITY "HOT KEY" — IS IT A STAMPEDE? (this was the sticking
+6.3 THE CELEBRITY "HOT KEY" — IS IT A STAMPEDE? (this was the sticking
     point / area of confusion during discussion — clarified here)
 ------------------------------------------------------------------
 
   IMPORTANT DISTINCTION: this is NOT a cache stampede.
-    - Stampede (Section 10.3.3, networking.txt) = a key EXPIRES, then
+    - Stampede (Redis_Cache.txt Section 10.4.3) = a key EXPIRES, then
       many concurrent requests MISS simultaneously and race to
       regenerate it by hitting the DB.
     - Celebrity hot key = the key is sitting in cache, NOT expiring,
@@ -274,7 +274,7 @@ TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
        the risk) -> solved by adding read capacity, not by locking.
 
 
-7.4 WHAT'S FUNDAMENTALLY DIFFERENT HERE vs PENETRATION / AVALANCHE / STAMPEDE
+6.4 WHAT'S FUNDAMENTALLY DIFFERENT HERE vs PENETRATION / AVALANCHE / STAMPEDE
 ------------------------------------------------------------------
 
   Penetration / avalanche / stampede = MANY REQUESTS converging on ONE
@@ -287,13 +287,13 @@ TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
   split), not a TTL/locking/invalidation tweak.
 
 
-7.5 WHY PUB/SUB (QUEUE), NOT CDC, DRIVES THE FAN-OUT
+6.5 WHY PUB/SUB (QUEUE), NOT CDC, DRIVES THE FAN-OUT
 ------------------------------------------------------------------
 
   CDC (Change Data Capture) watches a DB's transaction log to catch
   changes regardless of WHO/WHAT made them — valuable when writes can
   bypass your application code (e.g. an admin tool writing directly to
-  the DB, see networking.txt Sec 10.3 discussion on stale cache from
+  the DB, see Redis_Cache.txt Sec 10.3 discussion on stale cache from
   direct-DB-writes).
 
   Fan-out doesn't have that problem: a new post is ALWAYS created
@@ -310,7 +310,7 @@ TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
 
 
 ====================================================================
-8. Q&A — QUESTIONS THAT CAME UP WHILE WORKING THROUGH THIS DESIGN
+7. Q&A — QUESTIONS THAT CAME UP WHILE WORKING THROUGH THIS DESIGN
 ====================================================================
 
 Q: For multiple Redis nodes, how do requests get routed between them?
@@ -326,7 +326,7 @@ A: No, not a traditional load balancer — Redis nodes hold DIFFERENT,
    servers — just not between Redis nodes themselves.
 
 Q: How does the load actually land on Redis when a celebrity posts?
-A: No fan-out writes happen at all for celebrities (Section 7.2), so
+A: No fan-out writes happen at all for celebrities (Section 6.2), so
    there's zero extra WRITE load. But the celebrity's post lives under
    ONE key (e.g. posts:taylorswift), which hashes to ONE specific node.
    Every follower's feed-read, for the celebrity portion, hits that
@@ -368,7 +368,7 @@ A: They are SHARDS (primaries), not replicas — each owns a different,
 
 
 ====================================================================
-9. FAN-OUT WORKERS IN DETAIL — KAFKA TOPICS, PARTITIONS, AND BATCHING
+8. FAN-OUT WORKERS IN DETAIL — KAFKA TOPICS, PARTITIONS, AND BATCHING
 ====================================================================
 
 THIS SECTION ANSWERS: how does a Kafka message actually get distributed
@@ -377,7 +377,7 @@ smaller chunks for performance? Two SEPARATE layers of parallelism —
 don't conflate them.
 
 
-9.1 REDIS BATCHING vs PIPELINING — the precise distinction
+8.1 REDIS BATCHING vs PIPELINING — the precise distinction
 ------------------------------------------------------------------
   BATCHING   = an app-code decision: grouping logically related commands
                together before sending (e.g. "these 1000 LPUSH calls for
@@ -396,7 +396,7 @@ don't conflate them.
   the pipeline once.
 
 
-9.2 KAFKA TOPICS AND PARTITIONS — how one event gets to one worker
+8.2 KAFKA TOPICS AND PARTITIONS — how one event gets to one worker
 ------------------------------------------------------------------
   A TOPIC (e.g. "new_post_events") is not one single queue — it's split
   into PARTITIONS, each an independent, ordered log:
@@ -431,7 +431,7 @@ don't conflate them.
   ALL of its author's followers, entirely on its own.
 
 
-9.3 SPLITTING FOLLOWERS INTO CHUNKS — the SECOND, separate layer of
+8.3 SPLITTING FOLLOWERS INTO CHUNKS — the SECOND, separate layer of
     parallelism (happens INSIDE one worker, for one post)
 ------------------------------------------------------------------
   Worker C (say it owns Partition 2) receives: {post_id: p123, author_id: u456}
@@ -463,7 +463,7 @@ don't conflate them.
       handful of units (5 here) a modest thread pool can run at once.
 
 
-9.4 THE TWO LAYERS, SIDE BY SIDE — don't conflate them
+8.4 THE TWO LAYERS, SIDE BY SIDE — don't conflate them
 ------------------------------------------------------------------
   LAYER 1 (Kafka partitions/consumer groups):
     DIFFERENT POSTS, from different authors, fanned out by DIFFERENT

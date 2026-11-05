@@ -1,7 +1,6 @@
 ═══════════════════════════════════════════════════════════════════════════════════
                     ELASTICSEARCH — NOTES (SEARCH AT SCALE + CQRS)
 ═══════════════════════════════════════════════════════════════════════════════════
-(moved here from databases.txt, Part 13)
 
 📚 TABLE OF CONTENTS
   1.  WHAT ELASTICSEARCH IS (input = JSON, key terms)

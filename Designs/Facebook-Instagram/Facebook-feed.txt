@@ -1,0 +1,90 @@
+Requirements
+- User should be able to create a post
+- User should be able to see followers/groups posts
+- User should be able to follow/unfollow group/people
+
+
+Non-functional
+- Availability for feeds shared by followers/trending
+- Consistency for user comments on post/feeds.
+  After making a comment, it should be seen by the user if app refreshes.
+- fault tolerance for media upload for the attachments for the post.
+
+
+Core
+- User
+- Posts
+- TrendingPost
+- Feed
+- Followers
+
+API designs
+
+POST /posts/  --> 200
+    {
+        "userId"
+        "creationDate"
+        "attachments": boolean
+        "content"
+    }
+
+    If there is an attachment, give a signed URL from S3 to upload
+
+GET /feed/{userID}  --> 200
+{
+    posts[]
+    trendingPost[]
+}
+
+
+POST /follow/{userId}  --> 200
+
+POST /unfollow/{userId}  --> 200
+
+
+Data Modeling
+
+DynamoDB or MongoDB
+
+
+User
+- userId
+- followersCount
+- followingCount
+- userName
+- accountCreationDate
+
+How to store the lists of followers and followings?
+
+Follower
+    - userId
+    - followerID (userName)
+    - followerName
+
+
+Following
+    - userId
+    - followingID (userName)
+    - followingName
+
+
+Post
+    - userId
+    - postId
+    - creationTime
+    - postHeading
+    - postLikeCount
+    - postCommentCount
+    - postContent_S3link
+    - PostAttachments_S3link
+
+Comments
+    - postId
+    - commentId
+    - commentUserId
+    - commentContent
+
+
+HLD:
+
+See facebook-feed.excalidraw.

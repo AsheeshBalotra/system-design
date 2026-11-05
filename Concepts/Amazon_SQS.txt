@@ -1,7 +1,6 @@
 ═══════════════════════════════════════════════════════════════════════════════════
-                         AWS SQS & SNS — NOTES
+                            AWS SQS — NOTES
 ═══════════════════════════════════════════════════════════════════════════════════
-(Part 1: SQS.  SNS will be added as a later part.)
 
 📚 TABLE OF CONTENTS
   1. WHAT SQS IS & WHY IT EXISTS
@@ -18,7 +17,6 @@
   10. COMMON PATTERNS
   11. SQS vs OTHER SERVICES
   12. MISTAKES CARD + PRACTICE QUESTIONS
-  SNS — (to be added)
 
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -444,8 +442,7 @@
     ├────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────────────────┤
     │ Load leveling                  │ The queue absorbs spikes; workers drain at a steady rate                                     │
     ├────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────────────────┤
-    │ Fan-out                        │ SNS → several SQS queues, one per consumer (see the SNS part and the Kafka notes, Section    │
-    │                                │ 14)                                                                                          │
+    │ Fan-out                        │ SNS → several SQS queues, one per consumer (see the Kafka notes, Section 14)                 │
     ├────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────────────────┤
     │ Retry with backoff             │ Increase the delay with ChangeMessageVisibility on repeated failures, then DLQ               │
     ├────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────────────────┤
@@ -538,8 +535,4 @@
      I'd add a DLQ for poison messages, use long polling, autoscale on backlog and oldest-message age, and use FIFO with a message group id only when per-key ordering is needed."
 
 
-───────────────────────────────────────────────────────────────────────────────────
-SNS — TO BE ADDED
-───────────────────────────────────────────────────────────────────────────────────
-  (topics, subscriptions, filter policies, SNS → SQS fan-out, delivery retries, FIFO topics)
 ═══════════════════════════════════════════════════════════════════════════════════

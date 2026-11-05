@@ -1,0 +1,80 @@
+Ticketmaster HLD:
+
+Ticketmaster is an online platform that allows users to book tickets for concerts, sports events, theater, and other live entertainment. It has 100M DAU (Daily active users)
+
+
+1. Requirements
+
+    Functional Requirements
+    - User should be able to book the ticket
+    - User should be able to view events happening around the month/time
+    - User should be able to see the booked tickets
+
+REVIEW: You didn't mention the search FR.
+
+    Non-functional requirements
+    - System should take consistency over availability. I don't want the last ticket to be booked by more than
+      one user
+    - System should be able to scale to handle 100M DAU.
+    - Fetching events should have low latency; it is a read-heavy task
+
+REVIEW: You can give consistency to some services, like the booking service, and availability to other services, like the
+events view service.
+
+2. Core Entities
+    User
+    ticket
+    events
+
+
+3. API Design
+
+
+REVIEW: You can mention a header for REST and keep the JWT token for userId field and auth.
+    POST /ticketmaster/book/{eventID}   -> 200
+    {
+        count: number
+        person_name: string
+        age: number
+        sex: string
+    }
+
+    GET /ticketmaster/events   -> 200
+
+    GET /ticketmaster/history
+
+
+4. Data Modelling
+
+   - I want to run queries based on the time of the event, e.g. show me events happening from 2 jan to 10 jan
+   - MySQL/PostgreSQL
+
+   Events table
+       eventId      PK
+       eventName
+       eventDate
+       eventVenue
+       Performer
+       tickets_remaining
+
+   Booking Table
+       userId PK
+       eventId  FK
+       ticket_count
+
+
+5. HLD
+
+(No diagram yet.)
+
+
+Revision Notes
+- In API Gateway, add uses of API Gateway like Auth, Routing, rate limiting
+- Try to understand the broader use of the app and support the important use cases,
+  like the view events page I missed.
+- Add more services for app operations, like CRUD Service for writing to DB, Search service
+- For Booking, there is a reservation step before making payment and booking the ticket
+- Learn about distributed locks and how they are implemented.
+- Lock needs to be added for read operations as well.
+
+- For distributed lock, show what data type redis will hold as the lock.

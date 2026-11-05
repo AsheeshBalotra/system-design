@@ -844,18 +844,12 @@
   (Sections 1, 9)
 
 🤔 Q2: Explain topic, partition and offset to someone new. How are they related?
-💡 A:  A topic is a named channel for one kind of message, such as "new_post_events".
-  A topic is split into partitions, and each partition is an ordered, append-only lane that actually holds the messages.
-  An offset is a message's position number inside its own partition (0, 1, 2, ...), so offsets are per partition and never change.
-  Together they give every message an address: topic + partition + offset.
-  Remember that partitions provide parallelism and scale, not fault tolerance; fault tolerance comes from replication.
-  (Section 2)
+💡 A:  A topic is a named channel for one kind of message, split into partitions: ordered, append-only lanes that hold the messages.
+  An offset is a message's position inside its partition, so a message's address is topic + partition + offset. (Section 2)
 
 🤔 Q3: How does a producer pick a partition? What happens to ordering with a key versus no key?
-💡 A:  The producer decides, never the consumer.
-  If you send a key, Kafka computes hash(key) % number_of_partitions, so the same key always lands in the same partition and its messages stay in order.
-  If you send no key, Kafka spreads messages across partitions using round-robin or sticky batching, so there is no ordering across messages.
-  A producer can also name a partition explicitly, but that is rare because it gives up automatic balancing. (Section 3)
+💡 A:  The producer decides. With a key, hash(key) % partitions sends the same key to the same partition, so its messages stay in order.
+  With no key, round-robin or sticky batching spreads them, so there is no ordering across messages. (Section 3)
 
 🤔 Q4: A topic has 6 partitions and the consumer group has 10 consumers. What happens? How would you scale, and what are the risks?
 💡 A:  Each partition is read by exactly one consumer in a group, so 6 consumers get one partition each and the other 4 sit idle as hot standbys.
@@ -864,10 +858,8 @@
   That is why teams over-provision partitions up front. (Section 4)
 
 🤔 Q5: Two services must each process every message. How do you set that up, and how is it different from adding a consumer to the same group?
-💡 A:  Give each service its own consumer group.
-  Every group receives every message and keeps its own committed offsets, so each service reads independently at its own pace and a slow one does not affect the other.
-  Adding another consumer to the same group does not duplicate messages; it only splits the partitions among the group's members so they share the work.
-  (Section 4)
+💡 A:  Give each service its own consumer group: every group gets every message and keeps its own offsets, so each reads at its own pace.
+  Adding a consumer to the same group doesn't duplicate messages; it only shares the partitions. (Sections 1, 4)
 
 🤔 Q6: What triggers a consumer-group rebalance, what does it cost, and how do you reduce its impact?
 💡 A:  A rebalance is triggered when a consumer joins, leaves or crashes, stops sending heartbeats, takes too long between polls, or when a deployment or a partition change happens.
@@ -876,28 +868,19 @@
   A rebalance only changes which consumer reads which partition; it never remaps messages or loses data. (Section 4)
 
 🤔 Q7: A partition's leader broker dies. What happens? Explain replication factor, ISR, min.insync.replicas and acks=all.
-💡 A:  The cluster controller promotes one of the in-sync followers to be the new leader, always on a different broker, and clients are redirected automatically.
-  The replication factor is the total number of copies of a partition (leader plus followers).
-  The ISR is the set of replicas that are fully caught up with the leader; only ISR members are allowed to become leader, so no acknowledged data is lost.
-  With acks=all the producer waits until every replica currently in the ISR has the message, and min.insync.replicas is the smallest ISR size allowed to accept such a write; below it, writes are refused instead of becoming less durable.
-  The standard safe setup is replication factor 3, min.insync.replicas=2 and acks=all. (Sections 5, 6)
+💡 A:  The controller promotes an in-sync follower to leader on another broker; clients are redirected and acknowledged data is safe.
+  RF = total copies. ISR = replicas caught up with the leader. acks=all waits for the whole ISR; below min.insync.replicas, writes are refused.
+  Safe setup: RF=3, min.insync.replicas=2, acks=all. (Sections 5, 6)
 
 🤔 Q8: Explain at-most-once, at-least-once and exactly-once delivery. What changes in consumer code, and how do you stay safe against duplicates?
-💡 A:  The guarantee depends on when the consumer commits its offset relative to processing.
-  For at-most-once, commit first and then process: a crash in between loses the message but never duplicates it.
-  For at-least-once, process first and then commit: a crash in between makes the message be read again, so it can be duplicated but is never lost.
-  Exactly-once uses an idempotent producer plus transactions that write results and commit offsets atomically, and it only holds inside Kafka, not for an external database or email service.
-  In practice, use at-least-once and make the consumer idempotent, for example by deduplicating on a message id or using an upsert, so processing the same message twice is harmless.
-  (Section 7)
+💡 A:  Commit then process = at-most-once (a crash loses the message). Process then commit = at-least-once (a crash duplicates it).
+  Exactly-once = idempotent producer + transactions, and it only holds inside Kafka.
+  In practice: at-least-once with an idempotent consumer (dedup on a message id, or upsert). (Section 7)
 
 🤔 Q9: One "poison" message keeps crashing the consumer and the partition is stuck. How do you handle it?
-💡 A:  Kafka has no per-message acknowledgement or skip, so a consumer that keeps failing on one offset never moves past it and the whole partition stalls while lag grows.
-  First decide whether the failure is transient (a database timeout, which a retry fixes) or permanent (a bad payload, which a retry never fixes).
-  Retry a limited number of times with backoff, using retry topics so the main partition is not blocked.
-  After the retries are used up, publish the message with its error details to a dead-letter topic, commit the offset and move on.
-  Then alert on the dead-letter topic, fix the bug or data, and replay from it.
-  To prevent the problem, validate messages with a schema and catch deserialization errors so they cannot crash the consumer loop.
-  (Section 11)
+💡 A:  Kafka has no per-message skip, so the partition stalls. Retry transient failures with a limit and backoff, using retry topics.
+  After the retries, publish it to a dead-letter topic, commit the offset and move on; alert, fix, then replay from that topic.
+  Schema validation and catching deserialization errors prevent it. (Section 11)
 
 🤔 Q10: Uber-style driver locations arrive at about 1 million events per second and need per-driver ordering.
   Design the topic: partitions, key, retention. What worries you about the key choice?

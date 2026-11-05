@@ -1,65 +1,63 @@
-Leedcode HLD
+LeetCode HLD
 
 1.1 FR
-	- list a list of problem
-	- code and submit a particalar  problem
-	- see soultion for a problem and get feedback
-	- filter problem based on tags
-	- see ranking. ranks will bebased on numbers of problems solved
+    - list problems
+    - code and submit a particular problem
+    - see the solution for a problem and get feedback
+    - filter problems based on tags
+    - see rankings; ranks are based on the number of problems solved
 
 1.2 Non FR
-	- CAP Theorm: prioritize availability over consistency
-	- ~ 1 sec reponse time for the submitted problem
-	- scale to support 100k users
+    - CAP theorem: prioritize availability over consistency
+    - ~1 sec response time for the submitted problem
+    - scale to support 100k users
 
 
-2. Core entites
-	- User
-	- Code
-	- Problem
-	- Ranking
+2. Core entities
+    - User
+    - Code
+    - Problem
+    - Ranking
 
 
-3. API 
+3. API
 
-	- GET /leetcode/getProblems  --> 200
+    - GET /leetcode/getProblems  --> 200
 
-	- POST /leetcode/submit/{problemId}
-		{
-			"language": 
-			"version": 
-			"codeSnippet"
-		}
+    - POST /leetcode/submit/{problemId}
+        {
+            "language":
+            "version":
+            "codeSnippet"
+        }
 
 
-	- GET /leetcode/solution/{problemId}  -> ListOfSoluitions
+    - GET /leetcode/solution/{problemId}  -> listOfSolutions
 
-	- GET/leetcode/getProblems/{tag}   -> listOfProblens
+    - GET /leetcode/getProblems/{tag}   -> listOfProblems
 
-	- GET /rank/{userId} --> rank
+    - GET /rank/{userId} --> rank
 
 
 4. Data Modeling
 
-	No Sql database (amazonDB)
+    NoSQL database (DynamoDB)
 
-	User table
-		-userId
-		-userName
-		-creationTime
-		-score
+    User table
+        -userId
+        -userName
+        -creationTime
+        -score
 
-	Problems
-		- problemId
-		- problemTag
-		- description
-
-
-	Solution
-		- solutionID
-		- problemId
-		- Solution Language
-		- solutionTag
-		- content
+    Problems
+        - problemId
+        - problemTag
+        - description
 
 
+    Solution
+        - solutionID
+        - problemId
+        - Solution Language
+        - solutionTag
+        - content

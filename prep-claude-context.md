@@ -7,7 +7,7 @@ Read this at the start of a session so you know what we are doing and how I like
 - Focus is **HLD (system design)**. Explain at that level, with Amazon/AWS-flavoured examples.
 
 ## 2. Folder layout
-Root: `/Users/krix/Desktop/Job_Prep/HLD/`
+Root: `/Users/krix/Desktop/Job_Prep/gitHub/system-design/`
 
 `Concepts/` — topic notes (`.txt`):
 | File | Covers |

@@ -15,7 +15,6 @@
     1.9  Login: Password & Storage 🌟         how it travels, what the DB stores, salt, how it is matched
     1.10 Is Password-in-TLS Enough?           gaps, what banks add, passwordless
     1.11 TLS FAQs 🌟                          lifecycle, key renewal, who terminates TLS
-    1.12 Memory Cost: Send/Receive Buffers    side topic
     1.13 Reference                            root CAs, key formats, Base64
   SECTION 2 — AUTHENTICATION: JWT & REFRESH TOKENS
     2.1  Authorization Header + JWT 🌟🌟      what a JWT is: structure, signing, pros / cons

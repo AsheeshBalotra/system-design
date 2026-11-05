@@ -30,11 +30,11 @@
   🌐 LAYER 4 — DISTRIBUTED SYSTEMS
     11. Two-phase commit (2PC)
     12. CDC (change data capture) 🌟
-    13. Search at scale (Elasticsearch + CQRS)  → moved to ElasticSearch.txt
+    13. Search at scale (Elasticsearch + CQRS)  → see ElasticSearch.txt
     14. Trace a request (ties Parts 2, 8, 12, 13 together)
   🛠️ LAYER 5 — APPLIED
     15. Large file upload (Dropbox / Drive style)
-    16. Geohash in a B-tree                   📍 deep dive → Designs/UBER/Uber-notes.txt
+    16. Geohash in a B-tree                   📍 deep dive → Designs/Uber/Uber-notes.txt
   🧮 LAYER 6 — SQL QUERYING
     17. SQL query execution order (write vs run order)
     18. NOT IN clause (and the NULL trap)
@@ -913,7 +913,7 @@ Why log-based beats polling:
 
 
 ───────────────────────────────────────────────────────────────────────────────────
-PART 13 — SEARCH AT SCALE (ELASTICSEARCH + CQRS)   → MOVED
+PART 13 — SEARCH AT SCALE (ELASTICSEARCH + CQRS)   → SEE ElasticSearch.txt
 ───────────────────────────────────────────────────────────────────────────────────
 
 This part now lives in its own file for quick revision: Concepts/ElasticSearch.txt
@@ -1050,7 +1050,7 @@ HOW EXISTING B-TREES STORE & SEARCH GEOHASHES:
   🎯 One-liner: "Geohash turns a 2D problem into a 1D string-prefix problem, so any database's existing B-tree index can index location data — no new data structure required."
 
   Quadtree (2-line contrast): instead of a fixed-precision string, a quadtree recursively splits space into 4 quadrants only where point density demands it — better for uneven data (dense cities vs empty rural areas) and for k-NN / radius queries, but needs its own tree structure rather than reusing a B-tree.
-  📍 Full geohash + quadtree + PostGIS + Redis GEO deep dive → Designs/UBER/Uber-notes.txt
+  📍 Full geohash + quadtree + PostGIS + Redis GEO deep dive → Designs/Uber/Uber-notes.txt
 
 
 ═══════════════════════════════════════════════════════════════════════════════════

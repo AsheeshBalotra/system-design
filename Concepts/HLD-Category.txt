@@ -8,20 +8,20 @@ NOTE: There is no single universally-agreed number of categories across prep res
 Recognize the CATEGORY a prompt belongs to before designing — "Design Instagram" and "Design Twitter's timeline" are the SAME category (Feed/Timeline) even though the app names differ; the same core techniques apply to both.
 
 📚 QUICK LOOKUP — WHICH CATEGORY IS THIS PROMPT?
-  ┌─────────────────────────────────────────┬────┬───────────────────────────┬───────────────────────┐
-  │ Prompt                                  │ #  │ Category                  │ My design notes       │
-  ├─────────────────────────────────────────┼────┼───────────────────────────┼───────────────────────┤
-  │ "Design Instagram / Twitter feed"       │ 1  │ Feed / Timeline           │ Designs/FB_Insta/     │
-  │ "Design WhatsApp / Slack"               │ 2  │ Messaging                 │ Designs/WhatsApp/     │
-  │ "Design YouTube / Netflix"              │ 3  │ Media Storage / Streaming │ Designs/YT Full/      │
-  │ "Design Redis / a distributed cache"    │ 4  │ Distributed Storage / KV  │ —                     │
-  │ "Design a search engine / autocomplete" │ 5  │ Search / Indexing         │ —                     │
-  │ "Design an API rate limiter"            │ 6  │ Rate Limiting             │ Designs/Rate Limiter/ │
-  │ "Design Uber / food delivery"           │ 7  │ Ride-Sharing / Location   │ Designs/UBER/         │
-  │ "Design a notification system"          │ 8  │ Notifications             │ —                     │
-  │ "Design a payment / banking system"     │ 9  │ Payments / Transactional  │ —                     │
-  │ "Design bit.ly / a URL shortener"       │ 10 │ URL Shortener / ID Gen    │ —                     │
-  └─────────────────────────────────────────┴────┴───────────────────────────┴───────────────────────┘
+  ┌─────────────────────────────────────────┬────┬───────────────────────────┬─────────────────────────────┐
+  │ Prompt                                  │ #  │ Category                  │ My design notes             │
+  ├─────────────────────────────────────────┼────┼───────────────────────────┼─────────────────────────────┤
+  │ "Design Instagram / Twitter feed"       │ 1  │ Feed / Timeline           │ Designs/Facebook-Instagram/ │
+  │ "Design WhatsApp / Slack"               │ 2  │ Messaging                 │ Designs/WhatsApp/           │
+  │ "Design YouTube / Netflix"              │ 3  │ Media Storage / Streaming │ Designs/YouTube/            │
+  │ "Design Redis / a distributed cache"    │ 4  │ Distributed Storage / KV  │ —                           │
+  │ "Design a search engine / autocomplete" │ 5  │ Search / Indexing         │ —                           │
+  │ "Design an API rate limiter"            │ 6  │ Rate Limiting             │ Designs/Rate-Limiter/       │
+  │ "Design Uber / food delivery"           │ 7  │ Ride-Sharing / Location   │ Designs/Uber/               │
+  │ "Design a notification system"          │ 8  │ Notifications             │ —                           │
+  │ "Design a payment / banking system"     │ 9  │ Payments / Transactional  │ Designs/Payments/           │
+  │ "Design bit.ly / a URL shortener"       │ 10 │ URL Shortener / ID Gen    │ —                           │
+  └─────────────────────────────────────────┴────┴───────────────────────────┴─────────────────────────────┘
 
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ Recognize the CATEGORY a prompt belongs to before designing — "Design Instagra
 ───────────────────────────────────────────────────────────────────────────────────
   Examples: Instagram, Twitter/X, Facebook News Feed
   Core techniques: fan-out-on-write (push) vs fan-out-on-read (pull), the celebrity/hot-key problem, feed ranking, follower-graph sharding, precomputed per-user feed caches.
-  → Feed-generation deep dive: Designs/FB_Insta/Feed-notes.txt (sections 3–9).
+  → Feed-generation deep dive: Designs/Facebook-Instagram/Feed-notes.txt (sections 3–8).
 
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -46,7 +46,7 @@ Recognize the CATEGORY a prompt belongs to before designing — "Design Instagra
 ───────────────────────────────────────────────────────────────────────────────────
   Examples: YouTube, Netflix, Spotify
   Core techniques: blob/object storage, CDN edge caching (Section 7.1.5, networking.txt), video transcoding/chunking into segments, adaptive bitrate streaming, storage tiering (hot vs cold).
-  → Designs/YT Full/youtube-concepts.txt.
+  → Designs/YouTube/youtube-concepts.txt.
 
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -61,6 +61,7 @@ Recognize the CATEGORY a prompt belongs to before designing — "Design Instagra
 ───────────────────────────────────────────────────────────────────────────────────
   Examples: search autocomplete, full-text search engines, product search
   Core techniques: inverted indexes, ranking/relevance scoring, sharding an index, handling fuzzy/typo-tolerant queries.
+  → Concepts/ElasticSearch.txt.
 
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -68,7 +69,7 @@ Recognize the CATEGORY a prompt belongs to before designing — "Design Instagra
 ───────────────────────────────────────────────────────────────────────────────────
   Examples: API rate limiting, quota enforcement, abuse/bot protection
   Core techniques: token bucket / sliding window / fixed window algorithms, distributed rate limiting (shared counter across servers, same coordination problem as the distributed lock in Redis_Cache.txt 9.4).
-  → Designs/Rate Limiter/ (algorithms, design, discussion notes).
+  → Designs/Rate-Limiter/ (algorithms, design, discussion notes).
 
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -76,7 +77,7 @@ Recognize the CATEGORY a prompt belongs to before designing — "Design Instagra
 ───────────────────────────────────────────────────────────────────────────────────
   Examples: Uber, Lyft, food delivery matching
   Core techniques: geospatial indexing (geohashing, quad-trees), proximity matching, real-time location updates (a WebSocket/streaming use case layered on top of geospatial queries).
-  → Designs/UBER/Uber-notes.txt (geohash, quadtree, PostGIS, Redis GEO).
+  → Designs/Uber/Uber-notes.txt (geohash, quadtree, PostGIS, Redis GEO).
 
 
 ───────────────────────────────────────────────────────────────────────────────────
@@ -91,6 +92,7 @@ Recognize the CATEGORY a prompt belongs to before designing — "Design Instagra
 ───────────────────────────────────────────────────────────────────────────────────
   Examples: payment processing, banking transfers, order checkout
   Core techniques: idempotency keys (networking.txt Section 7.1 — "Making POST Idempotent"), distributed transactions, double-entry ledgers, strict consistency over availability (the opposite tradeoff from most other categories here).
+  → Designs/Payments/Payments-notes.txt.
 
 
 ───────────────────────────────────────────────────────────────────────────────────

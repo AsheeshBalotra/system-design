@@ -155,12 +155,12 @@ THE DESIGN ON ONE PAGE — revise this first
       Why:
         - NPCI is outside our private network (VPC, Virtual Private Cloud) → it can't see internal service addresses.
         - An open internal route would let anyone post "txn 123 = SUCCESS".
-      ✅ Fix: a public callback endpoint (webhook) through the API gateway: POST /payment/result/{txId} (spec D).
+      ✅ Fix: a public callback endpoint (webhook) through the API gateway: POST /payment/result/{txId} (spec 3.4).
          NPCI drawn outside the system boundary.
       Result: one controlled public door → the gateway does TLS, authentication and rate limiting before forwarding.
 
     (2) JWT on the callback endpoint
-      Mistake: spec D had "Authorization: Bearer <JWT>".
+      Mistake: spec 3.4 had "Authorization: Bearer <JWT>".
       Why: JWTs are issued by our login service to our users. NPCI never logs in, so a JWT proves nothing about it.
       ✅ Fix: mTLS (mutual TLS) + X-Signature header. Extra layers: IP allowlist, timestamp / nonce against replays.
       Result: mTLS → both sides show certificates, so the caller is NPCI.
@@ -326,7 +326,7 @@ THE DESIGN ON ONE PAGE — revise this first
   5.5 MY CHOICE — HYBRID (the diagram returns 202 at once; the short wait below is the optional improvement)
 
     - The transfer API waits briefly (~3–5 s). Most UPI payments finish within that → the user gets the final result at once.
-    - No result by then → return 202 {txId, PENDING} → app polls API C or receives a push notification.
+    - No result by then → return 202 {txId, PENDING} → app polls API 3.3 or receives a push notification.
     - A slow payment (20 s) is covered by polling → still meets "status within 30 s".
 
     🤔 Q: During the short wait, the callback can land on a DIFFERENT instance than the one holding the request. Do I need

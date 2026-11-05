@@ -1,90 +1,66 @@
 Requirements
-	- User should be able to create a profile and add photos
-	- Two user swiping right shuld be able to message each other 
-	- User should be able to see near by users based on distance and other params
+    - User should be able to create a profile and add photos
+    - Two users swiping right should be able to message each other
+    - User should be able to see nearby users based on distance and other params
 
-	Non Funcational Requirements
-	- System should prefer availabilty over consistence
-	- Low latency in finding matches near by ~500ms
-
+    Non-functional Requirements
+    - System should prefer availability over consistency
+    - Low latency in finding matches nearby ~500ms
 
 
 CORE Entities
-	- User
-	- Swipes
-	- Matched
-
+    - User
+    - Swipes
+    - Matched
 
 
 API DESIGN
-	1. POST /tinder/create		--> 200
-		 {
-		 	"name"
-		 	"age"
-		 	"gender"
-		 	"sexuality"
-		 	"dob"
-		 }
+    1. POST /tinder/create      --> 200
+         {
+            "name"
+            "age"
+            "gender"
+            "sexuality"
+            "dob"
+         }
 
 
-	2. POST	/tinder/swipe?userID={userID}&direction={left/right} --> 200
+    2. POST /tinder/swipe?userID={userID}&direction={left/right} --> 200
 
 
-	3. GET	/tinder/showMatches	  	--> 200
-		{
-			matches[]
-		}
+    3. GET  /tinder/showMatches     --> 200
+        {
+            matches[]
+        }
 
-	4.	PUT  /tinder/updateLocation?userId={userId}		--> 200
-	 	Every user goes to new location and turn on apps, send the new location to app
+    4.  PUT  /tinder/updateLocation?userId={userId}     --> 200
+        When a user moves and opens the app, the app sends the new location
 
 
+DATA MODELLING
+    Table: User_info
+    userId  PK
+    userName
+    gender
+    sexuality
+    location
+    ...
 
-DATA MMODELLING
-	Table: User_info
-	userId	PK
-	userName
-	gender
-	sexuality
-	location
-	...
+    Table: swipes_info
+    id:      PK
+    userId:     FK
+    swipeDir
+    suggestedMatchID
 
-	Table: swipes_info
-	id:		 PK
-	userId:		FK
-	swipeDir
-	suggestedMatchID
-
-	Table: matched_info
-	matchID:	PK
-	userID:		FK
-	matchedUserId
-	matchedTime
+    Table: matched_info
+    matchID:    PK
+    userID:     FK
+    matchedUserId
+    matchedTime
 
 
 HLD:
+    See tinder.excalidraw.
 
 
-read about: Elastic search, casandra, geo spactial search index,  
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+read about: Elasticsearch, Cassandra, geospatial search index,

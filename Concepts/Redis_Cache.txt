@@ -7,7 +7,6 @@ Key-value pair store | single-threaded | stores data in RAM (Random Access Memor
 
 📚 TABLE OF CONTENTS
   PART A — REDIS BASICS
-    1. UNDERSTANDING REDIS IN 3 LEVELS
     2. DATA TYPES + OPERATIONS
         2.1  KEYS & TTL (Time To Live)
               2.1.1  KEYS * vs SCAN 🌟🌟🌟
@@ -41,7 +40,7 @@ Key-value pair store | single-threaded | stores data in RAM (Random Access Memor
   PART D — KEY TERMS
     10. KEY TERMS — THROUGHPUT, STREAM, BATCH
 
-  PART E — CACHING (moved here from the networking notes; keeps its own 10.x numbering)
+  PART E — CACHING (keeps its own 10.x numbering)
     SECTION 10 — CACHING (hit vs miss)
         10.1  CACHING STRATEGIES — cache-aside, read-through, write-through, write-behind 🌟🌟
         10.2  EVICTION POLICIES — LRU, LFU, TTL, FIFO, LIFO
@@ -118,22 +117,6 @@ Key-value pair store | single-threaded | stores data in RAM (Random Access Memor
   KEY TERMS
     Throughput = volume per unit time (events/sec); latency = time for ONE request. Batch = process later in one go.
       Stream = continuous, real-time, retained log.
-
-
-───────────────────────────────────────────────────────────────────────────────────
-1. UNDERSTANDING REDIS IN 3 LEVELS
-───────────────────────────────────────────────────────────────────────────────────
-L1 BASIC    : in-memory key-value store → fast reads, used as a cache in front of DB.
-              Fast because: data in RAM (~100ns) + single-threaded (no lock overhead). ~100k+ ops/sec per node (one Redis server), sub-millisecond latency.
-
-L2 INTERMED : a DATA-STRUCTURE server (not just strings) + TTL (auto-expiry) +
-              eviction (LRU/LFU when full). Powers caching, sessions, rate limiting, leaderboards, queues. Match the structure to the problem.
-
-L3 ADVANCED : single-threaded → every command is ATOMIC (great for counters & locks).
-              Persistence: RDB (snapshot) + AOF (write log) → survives restart.
-              HA: Sentinel (auto-failover).  Scale: Cluster (sharding via 16,384 slots).
-              CAVEAT: async replication → can LOSE writes on failover →
-                      use for cache/sessions, NOT as source of truth for critical data.
 
 
 ═══════════════════════════════════════════════════════════════════════════════════
@@ -539,7 +522,7 @@ L3 ADVANCED : single-threaded → every command is ATOMIC (great for counters & 
   │ Bloom filter │ BF.ADD / BF.EXISTS (RedisBloom │ Answers 'definitely NOT present' or 'maybe present' in tiny memory. Use: stop  │
   │              │ module / Redis Stack)          │ cache penetration (reject keys that cannot exist).                             │
   └──────────────┴────────────────────────────────┴────────────────────────────────────────────────────────────────────────────────┘
-  📍 Redis GEO deep dive (geohash, nearby search, sorted set as the index, sharding by city) → Designs/UBER/Uber-notes.txt, section 4.
+  📍 Redis GEO deep dive (geohash, nearby search, sorted set as the index, sharding by city) → Designs/Uber/Uber-notes.txt, section 4.
 
 ─────────────────────────────────────────
 9.4  DISTRIBUTED LOCK WITH REDIS 🌟🌟
