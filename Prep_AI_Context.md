@@ -7,7 +7,7 @@ Read this at the start of a session so you know what we are doing and how I like
 - Focus is **HLD (system design)**. Explain at that level, with Amazon/AWS-flavoured examples.
 
 ## 2. Folder layout
-Root: `/Users/krix/Desktop/Job_Prep/gitHub/system-design/`
+Root: `/Users/krix/Desktop/Job_Prep/gitHub/System_Designs/`
 
 `Concepts/` — topic notes (`.txt`):
 | File | Covers |
@@ -24,7 +24,7 @@ Root: `/Users/krix/Desktop/Job_Prep/gitHub/system-design/`
 | `TLS_JWT_Security.txt` | abbreviations table, core crypto definitions (encryption, hash, signature, CA), TLS handshake, POST /login password flow, JWT, refresh tokens |
 
 `Designs/<System>/` — one folder per practised design (requirements file, Excalidraw diagram + exported PNG, design notes):
-`Dropbox/`, `FB_Insta/`, `LeetCode/`, `Payments/`, `Rate Limiter/`, `TicketMaster/`, `Tinder/`, `UBER/`, `WhatsApp/`, `YT Full/`.
+`Dropbox/`, `Facebook-Instagram/`, `LeetCode/`, `Payments/`, `Rate-Limiter/`, `TicketMaster/`, `Tinder/`, `Uber/`, `WhatsApp/`, `YouTube/`.
 
 ## 3. Hard rules for editing my notes
 - **I trim my notes by hand. Never re-add anything I deleted.** Re-read the file before every edit and edit only the lines I asked about.
@@ -81,14 +81,14 @@ Root: `/Users/krix/Desktop/Job_Prep/gitHub/system-design/`
 
 | Topic | Status |
 |---|---|
-| Redis | ✅ done (cluster, slots, failover, caching, system-design usage) — `Concepts/Redis_Cache.txt`; Redis GEO in `Designs/UBER/Uber-notes.txt` §4 |
+| Redis | ✅ done (cluster, slots, failover, caching, system-design usage) — `Concepts/Redis_Cache.txt`; Redis GEO in `Designs/Uber/Uber-notes.txt` §4 |
 | Kafka, SQS | ✅ `Concepts/Kafka.txt`, `Concepts/Amazon_SQS.txt` |
 | S3 / blob storage | ✅ `Concepts/databases.txt` Part 7 |
 | Cassandra, NoSQL key design, SQL vs NoSQL | ✅ `Concepts/Cassandra.txt` (data model, keys, replication, leaderless + gossip, consistency levels, routing, write/read path, fault tolerance, Cassandra vs DynamoDB) |
 | Elasticsearch + CQRS | ✅ `Concepts/ElasticSearch.txt` |
 | API gateway, networking | ✅ `Concepts/networking.txt` |
 | CDN | ✅ `Concepts/networking.txt` 7.1.5 (origins, cache key, freshness, what to cache) |
-| Uber / ride sharing | ✅ done — `Designs/UBER/` (HLD + location notes: geohash, PostGIS, quadtree, Redis GEO) |
-| YouTube / video streaming | ✅ notes + HLD (rated ~8/10 after fixes) — `Designs/YT Full/` |
+| Uber / ride sharing | ✅ done — `Designs/Uber/` (HLD + location notes: geohash, PostGIS, quadtree, Redis GEO) |
+| YouTube / video streaming | ✅ notes + HLD (rated ~8/10 after fixes) — `Designs/YouTube/` |
 | Notes clean-up (all `Concepts/`) | ✅ 2026-10-29: emojis, contents lists + cheat sheets, box tables, duplicates removed, stale refs fixed |
 | Payments (UPI) | ✅ core design done (~97%, 2026-11-02) — `Designs/Payments/` (req file updated: APIs A–D, data model, sharding; notes §4 Pass 1 mistakes, §5 slow NPCI, §6 Pass 2 mistakes + questions). Optional left: circuit breaker for NPCI outage, daily-limit check |

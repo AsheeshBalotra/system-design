@@ -469,8 +469,7 @@
       },
       "startArrowhead": null,
       "endArrowhead": "arrow",
-      "elbowed": false,
-      "moveMidPointsWithElement": false
+      "elbowed": false
     },
     {
       "id": "jHPXfHIbFEO4pB-CvgX8E",
@@ -1401,7 +1400,6 @@
       "startArrowhead": null,
       "endArrowhead": "arrow",
       "elbowed": true,
-      "moveMidPointsWithElement": false,
       "fixedSegments": [
         {
           "index": 3,
@@ -1605,8 +1603,7 @@
       },
       "startArrowhead": null,
       "endArrowhead": "arrow",
-      "elbowed": false,
-      "moveMidPointsWithElement": false
+      "elbowed": false
     },
     {
       "id": "LmAIUTu97ncK80j-SiGZF",
@@ -1668,22 +1665,22 @@
       "index": "b28",
       "roundness": null,
       "seed": 1138754015,
-      "version": 784,
+      "version": 785,
       "versionNonce": 2102672946,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1789658501848,
+      "updated": 1793895210436,
       "created": 1789560539173,
       "link": null,
       "locked": false,
-      "text": "CALCULATIONS:\n    - 20B messages/per day\n    - Size of incoming messages: 2000B bytes/day = 2 TB / per day\n    - Total chats stored for 1 years = 700 TB/ per day\n    - Storage allowed per DB instances: 10 TB\n       Since it is AmazonS3, i think it will take care of scaling and replicas\n    - Write: 150M x 40 messages/day = 6B messages/day = 60K write/sec\n    - Read: around 3 times write = 180k reads/ sec\n",
+      "text": "CALCULATIONS:\n    - 20B messages/day\n    - Size of incoming messages: 2,000B bytes/day = 2 TB/day\n    - Total chats stored for 1 year = ~730 TB\n    - Storage allowed per DB instances: 10 TB\n       Since it is AmazonS3, i think it will take care of scaling and replicas\n    - Write: 500M x 40 messages/day = 20B messages/day = ~200K writes/sec\n    - Read: around 3 times write = ~600K reads/sec\n",
       "fontSize": 17.67461847252759,
       "baseFontSize": null,
       "fontFamily": 6,
       "textAlign": "left",
       "verticalAlign": "top",
       "containerId": null,
-      "originalText": "CALCULATIONS:\n    - 20B messages/per day\n    - Size of incoming messages: 2000B bytes/day = 2 TB / per day\n    - Total chats stored for 1 years = 700 TB/ per day\n    - Storage allowed per DB instances: 10 TB\n       Since it is AmazonS3, i think it will take care of scaling and replicas\n    - Write: 150M x 40 messages/day = 6B messages/day = 60K write/sec\n    - Read: around 3 times write = 180k reads/ sec\n",
+      "originalText": "CALCULATIONS:\n    - 20B messages/day\n    - Size of incoming messages: 2,000B bytes/day = 2 TB/day\n    - Total chats stored for 1 year = ~730 TB\n    - Storage allowed per DB instances: 10 TB\n       Since it is AmazonS3, i think it will take care of scaling and replicas\n    - Write: 500M x 40 messages/day = 20B messages/day = ~200K writes/sec\n    - Read: around 3 times write = ~600K reads/sec\n",
       "autoResize": true,
       "lineHeight": 1.25,
       "labelPosition": null
@@ -1918,8 +1915,7 @@
       "elbowed": false,
       "fixedSegments": null,
       "startIsSpecial": null,
-      "endIsSpecial": null,
-      "moveMidPointsWithElement": false
+      "endIsSpecial": null
     },
     {
       "id": "qym7gm6VgnZwbtL3us5By",
@@ -2022,8 +2018,7 @@
       },
       "startArrowhead": "arrow",
       "endArrowhead": "arrow",
-      "elbowed": false,
-      "moveMidPointsWithElement": false
+      "elbowed": false
     },
     {
       "id": "u6-DC7YMusSMXzT2ELoT3",
@@ -2166,8 +2161,7 @@
       },
       "startArrowhead": "arrow",
       "endArrowhead": "arrow",
-      "elbowed": false,
-      "moveMidPointsWithElement": false
+      "elbowed": false
     },
     {
       "id": "7FnNHq0o_M4bf3aSooZdb",
@@ -2430,8 +2424,7 @@
       },
       "startArrowhead": null,
       "endArrowhead": "arrow",
-      "elbowed": false,
-      "moveMidPointsWithElement": false
+      "elbowed": false
     },
     {
       "id": "nLzOgk2SbMq7GNoHksFOF",
@@ -2534,8 +2527,7 @@
       },
       "startArrowhead": null,
       "endArrowhead": "arrow",
-      "elbowed": false,
-      "moveMidPointsWithElement": false
+      "elbowed": false
     },
     {
       "id": "2ZiP7TajbNjRmzV84nU5Q",
@@ -2638,8 +2630,7 @@
       },
       "startArrowhead": "arrow",
       "endArrowhead": "arrow",
-      "elbowed": false,
-      "moveMidPointsWithElement": false
+      "elbowed": false
     },
     {
       "id": "f1qw4bMFB934DjICqY4Rf",
@@ -2741,22 +2732,22 @@
       "index": "b2V",
       "roundness": null,
       "seed": 2102475743,
-      "version": 303,
+      "version": 304,
       "versionNonce": 1800586926,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1789658501848,
+      "updated": 1793895210436,
       "created": 1789564309813,
       "link": null,
       "locked": false,
-      "text": "WRITE: = 60K write/sec\nREAD: 3 times write = 180k reads/ sec\nRPM: 500M x 40 msg/day = 13.9 RPM\nQQ : How many chat server will be needed for this load ???",
+      "text": "WRITE: = ~200K writes/sec\nREAD: 3 times write = ~600K reads/sec\nRPM: 500M x 40 msg/day = 13.9M RPM\nQQ : How many chat server will be needed for this load ???",
       "fontSize": 16,
       "baseFontSize": null,
       "fontFamily": 6,
       "textAlign": "left",
       "verticalAlign": "top",
       "containerId": null,
-      "originalText": "WRITE: = 60K write/sec\nREAD: 3 times write = 180k reads/ sec\nRPM: 500M x 40 msg/day = 13.9 RPM\nQQ : How many chat server will be needed for this load ???",
+      "originalText": "WRITE: = ~200K writes/sec\nREAD: 3 times write = ~600K reads/sec\nRPM: 500M x 40 msg/day = 13.9M RPM\nQQ : How many chat server will be needed for this load ???",
       "autoResize": true,
       "lineHeight": 1.25,
       "labelPosition": null
@@ -2784,7 +2775,7 @@
       "version": 181,
       "versionNonce": 753039662,
       "isDeleted": false,
-      "boundElements": null,
+      "boundElements": [],
       "updated": 1789723093941,
       "created": 1789723039590,
       "link": null,
@@ -2824,7 +2815,7 @@
       "version": 536,
       "versionNonce": 736150638,
       "isDeleted": true,
-      "boundElements": null,
+      "boundElements": [],
       "updated": 1789723375990,
       "created": 1789723104748,
       "link": null,

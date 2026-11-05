@@ -21,8 +21,8 @@ My system design notes from preparing for software engineering interviews, revis
 system-design/
 ├── Concepts/                 One file per topic
 ├── Designs/                  One folder per system, with its notes and diagrams
-├── HLD-Prep-Kiro.md          My session tracker (personal, may be out of date)
-└── prep-claude-context.md    My context file for prepping with Claude (personal)
+├── Prep_KIRO.md              My session tracker (personal, may be out of date)
+└── Prep_AI_Context.md        My context file for prepping with AI tools (personal)
 ```
 
 ## Reading the notes

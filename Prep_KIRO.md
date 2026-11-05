@@ -14,9 +14,9 @@ Tracking file for system design interview prep. Covers what's been studied in de
 
 - `Concepts/TLS_JWT_Security.txt` — TLS (handshake, keys, certs, CAs, base64, FAQs: connection lifecycle, session keys, termination) and Authentication (Authorization header, JWT structure/issuing/payload, refresh tokens, validation at the API Gateway). Moved out of `networking.txt`.
 
-- `Concepts/Amazon_SQS_SNS.txt` — AWS SQS: message lifecycle and the delete-as-commit model (vs Kafka offsets), visibility timeout, Standard vs FIFO, DLQ, concurrency and race conditions, failure scenarios, scaling, patterns, comparisons, practice questions, cheat sheet. SNS part to be added.
+- `Concepts/Amazon_SQS.txt` — AWS SQS: message lifecycle and the delete-as-commit model (vs Kafka offsets), visibility timeout, Standard vs FIFO, DLQ, concurrency and race conditions, failure scenarios, scaling, patterns, comparisons, practice questions, cheat sheet. SNS part to be added.
 
-- `Concepts/Redis_Cache_Queue.txt` — Redis data types/ops, Redis Cluster (hash slots, sharding vs replication, gossip, failover), API Gateway, message queues (SQS/SNS/Kafka comparison).
+- `Concepts/Redis_Cache.txt` — Redis data types/ops, Redis Cluster (hash slots, sharding vs replication, gossip, failover), API Gateway, message queues (SQS/SNS/Kafka comparison).
 
 - `Concepts/Kafka.txt` — Kafka deep dive: topics/partitions, producers, consumer groups, brokers/replication/leader election, offsets/delivery guarantees, retention, ordering, Zookeeper vs KRaft, Kafka vs SQS/RabbitMQ, failure modes.
 
