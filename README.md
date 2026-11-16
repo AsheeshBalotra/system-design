@@ -9,11 +9,11 @@ My system design notes from preparing for software engineering interviews, revis
 
 | If you want to... | Go to |
 |---|---|
-| Work out how to approach an interview question | [HLD-Category](Concepts/HLD-Category.txt) |
-| Estimate scale and capacity | [numbers](Concepts/numbers.txt) |
+| Work out how to approach an interview question | [HLD-Category](Concepts/HLD-Category.md) |
+| Estimate scale and capacity | [numbers](Concepts/numbers.md) |
 | Understand one technology | Its file in the [Concepts](#concepts) table |
 | See a full design worked through | [Payments](Designs/Payments/) or [WhatsApp](Designs/WhatsApp/) |
-| Revise quickly | The 🔥 cheat sheet at the top of most files |
+| Revise quickly | The "Cheat sheet" section at the top of most Concepts files |
 
 ## Repo structure
 
@@ -21,21 +21,24 @@ My system design notes from preparing for software engineering interviews, revis
 system-design/
 ├── Concepts/                 One file per topic
 ├── Designs/                  One folder per system, with its notes and diagrams
-├── Prep_KIRO.md              My session tracker (personal, may be out of date)
-└── Prep_AI_Context.md        My context file for prepping with AI tools (personal)
+└── CLAUDE.md                 Context for AI-assisted prep: note style, workflow, progress (personal)
 ```
 
 ## Reading the notes
 
-| Symbol | Meaning |
+The Concepts files are Markdown, and use plain labels instead of symbols:
+
+| Label | Meaning |
 |---|---|
-| 📚 | Table of contents |
-| 🔥 | One-page cheat sheet |
-| 🌟 | Important topic (more stars means more important) |
-| 🎯 | Interview one-liner |
-| 🤔 💡 | Question and answer |
-| ✅ ⚠️ ❌ | What it gives, the risk, when not to use it |
-| 📍 | Where else this is covered |
+| Contents | Numbered table of contents |
+| Cheat sheet | One-page summary; each line names the section it comes from |
+| (important) | Important topic |
+| **Interview one-liner:** | A short answer to give in an interview |
+| **Q:** / **A:** | Question and answer |
+| **Gives:** / **Risk:** / **Avoid for:** | What it gives, the risk, when not to use it |
+| See also: | Where else this is covered |
+
+Some Designs notes still use the older symbols: 📚 contents, 🔥 cheat sheet, 🌟 important (more stars means more important), 🎯 interview one-liner, 🤔 💡 question and answer, ✅ ⚠️ ❌ gives / risk / when not to use, 📍 where else this is covered.
 
 ## Concepts
 
@@ -43,16 +46,16 @@ A suggested reading order, from top to bottom.
 
 | Area | File | What it covers |
 |---|---|---|
-| Approach | [HLD-Category](Concepts/HLD-Category.txt) | 10 common problem types and the techniques for each |
-| Approach | [numbers](Concepts/numbers.txt) | Capacity estimation, latency numbers, base62 |
-| Networking | [networking](Concepts/networking.txt) | How to approach a design, HTTP, REST, CDN, GraphQL, gRPC, SSE, WebSockets, load balancers, API gateways |
-| Storage | [databases](Concepts/databases.txt) | ACID, indexes, SQL vs NoSQL, S3, replication, sharding, 2PC, CDC |
-| Storage | [Cassandra](Concepts/Cassandra.txt) | Wide-column databases, key design, consistency, Cassandra vs DynamoDB |
-| Caching | [Redis_Cache](Concepts/Redis_Cache.txt) | Redis data types, cluster, failover, distributed locks, caching strategies |
-| Messaging | [Kafka](Concepts/Kafka.txt) | Partitions, consumer groups, durability, delivery guarantees, idempotency |
-| Messaging | [Amazon_SQS](Concepts/Amazon_SQS.txt) | Visibility timeout, FIFO queues, dead-letter queues, failure scenarios |
-| Search | [ElasticSearch](Concepts/ElasticSearch.txt) | Inverted indexes, relevance scoring, keeping search in sync, CQRS |
-| Security | [TLS_JWT_Security](Concepts/TLS_JWT_Security.txt) | Encryption, hashing, signatures, the TLS handshake, login flow, JWT, refresh tokens |
+| Approach | [HLD-Category](Concepts/HLD-Category.md) | 10 common problem types and the techniques for each |
+| Approach | [numbers](Concepts/numbers.md) | Capacity estimation, latency numbers, base62 |
+| Networking | [networking](Concepts/networking.md) | How to approach a design, HTTP, REST, CDN, GraphQL, gRPC, SSE, WebSockets, load balancers, API gateways |
+| Storage | [databases](Concepts/databases.md) | ACID, indexes, SQL vs NoSQL, S3, replication, sharding, 2PC, CDC |
+| Storage | [Cassandra](Concepts/Cassandra.md) | Wide-column databases, key design, consistency, Cassandra vs DynamoDB |
+| Caching | [Redis_Cache](Concepts/Redis_Cache.md) | Redis data types, cluster, failover, distributed locks, caching strategies |
+| Messaging | [Kafka](Concepts/Kafka.md) | Partitions, consumer groups, durability, delivery guarantees, idempotency |
+| Messaging | [Amazon_SQS](Concepts/Amazon_SQS.md) | Visibility timeout, FIFO queues, dead-letter queues, failure scenarios |
+| Search | [ElasticSearch](Concepts/ElasticSearch.md) | Inverted indexes, relevance scoring, keeping search in sync, CQRS |
+| Security | [TLS_JWT_Security](Concepts/TLS_JWT_Security.md) | Encryption, hashing, signatures, the TLS handshake, login flow, JWT, refresh tokens |
 
 ## Designs
 

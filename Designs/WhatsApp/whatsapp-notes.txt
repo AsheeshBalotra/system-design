@@ -77,7 +77,7 @@ Q: How does Chat Server 2 actually get notified the instant another server
 
 A: SUBSCRIBING opens a PERSISTENT CONNECTION, not a one-time request:
      Chat Server 2: SUBSCRIBE server:2
-     -> this is structurally the SAME IDEA as SSE (networking.txt Sec 8.1) —
+     -> this is structurally the SAME IDEA as SSE (networking.md Sec 10.2) —
         one long-lived connection, held open indefinitely, that Redis can push
         data down whenever it has something, no polling involved.
 
@@ -87,7 +87,7 @@ A: SUBSCRIBING opens a PERSISTENT CONNECTION, not a one-time request:
         need to know Chat Server 2's actual network address — just the LOGICAL
         channel name.
 
-   REDIS'S INTERNAL ROUTING (single-threaded, per Redis_Cache.txt):
+   REDIS'S INTERNAL ROUTING (single-threaded, per Redis_Cache.md):
      1. Redis receives PUBLISH -> checks internal table: who's subscribed to
         "server:2"? -> finds Chat Server 2's already-open connection
      2. Redis WRITES the message directly down that already-open TCP
@@ -138,7 +138,7 @@ A: gRPC is POINT-TO-POINT, not broadcast-with-discovery — this is the core gap
    WHERE gRPC WOULD ACTUALLY FIT: if Chat Servers needed direct, synchronous,
    request-response calls for something else (e.g. "are you healthy, how many
    connections are you holding?") — exactly gRPC's strength (typed, fast,
-   request-response, networking.txt Sec 7.3). Just not for "deliver this to
+   request-response, networking.md Sec 8.4). Just not for "deliver this to
    whichever server happens to be holding this connection" — that needs
    discovery + broadcast semantics gRPC doesn't provide natively.
 
@@ -160,7 +160,7 @@ A: SERIOUS scaling problem — topics/partitions have real per-partition broker
 
    THE HASH-BASED FIX (same pattern as Redis hash slots):
      ONE topic "offline_messages", fixed ~120 partitions (sized by throughput
-     math, Kafka.txt Sec 13.1 methodology).
+     math, Kafka.md Sec 13.1 methodology).
      hash(receiver_id) % 120 -> determines which partition a user's offline
      messages land in. Partition 47 holds MANY different users' messages, not
      just one — exactly like a Redis hash slot holding many different keys.
@@ -189,7 +189,7 @@ Q: If we use Redis (LPUSH pending:user_X <message>) to solve the per-user lookup
 A: NO — Redis alone WILL lose the message in both scenarios. Two distinct risks:
 
    1. RAM/EVICTION RISK:
-      Redis has an eviction policy (LRU/LFU, Redis_Cache.txt Sec 10.2) that
+      Redis has an eviction policy (LRU/LFU, Redis_Cache.md Sec 10.2) that
       kicks in under memory pressure. A pending:user_X list sitting for DAYS
       while offline could get EVICTED entirely if Redis needs the memory for
       something else — and here, eviction means the message is GONE FOREVER,
@@ -198,7 +198,7 @@ A: NO — Redis alone WILL lose the message in both scenarios. Two distinct risk
       same class of problem as the write-behind/bank-balance discussion.
 
    2. NODE CRASH RISK:
-      Redis_Cache.txt already flags this: "async
+      Redis_Cache.md already flags this: "async
       replication -> can LOSE writes on failover -> use for cache/sessions,
       NOT as source of truth for critical data." If the node holding
       pending:user_X crashes before the write replicates (or even WITH async
@@ -257,7 +257,7 @@ A: OPTION A — Direct (Chat Server -> CRUD Service -> DB):
      path), and you now need AT-LEAST-ONCE duplicate handling (if CRUD
      Service crashes after processing but before committing its offset, it
      reprocesses on restart -> DB write must be IDEMPOTENT, same pattern as
-     the idempotency-key discussion in networking.txt).
+     the idempotency-key discussion in networking.md §8.2).
 
    THE ACTUAL DECIDING FACTOR: does routing the WRITE PATH itself through
    Kafka work against the "low latency" non-functional requirement? If

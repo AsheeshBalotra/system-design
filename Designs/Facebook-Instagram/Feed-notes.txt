@@ -252,7 +252,7 @@ TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
 ------------------------------------------------------------------
 
   IMPORTANT DISTINCTION: this is NOT a cache stampede.
-    - Stampede (Redis_Cache.txt Section 10.4.3) = a key EXPIRES, then
+    - Stampede (Redis_Cache.md Section 10.7) = a key EXPIRES, then
       many concurrent requests MISS simultaneously and race to
       regenerate it by hitting the DB.
     - Celebrity hot key = the key is sitting in cache, NOT expiring,
@@ -293,7 +293,7 @@ TERMINOLOGY — PUSH/PULL vs FAN-OUT-ON-WRITE/READ (same 2 concepts, 2 names)
   CDC (Change Data Capture) watches a DB's transaction log to catch
   changes regardless of WHO/WHAT made them — valuable when writes can
   bypass your application code (e.g. an admin tool writing directly to
-  the DB, see Redis_Cache.txt Sec 10.3 discussion on stale cache from
+  the DB, see Redis_Cache.md Sec 10.3 discussion on stale cache from
   direct-DB-writes).
 
   Fan-out doesn't have that problem: a new post is ALWAYS created

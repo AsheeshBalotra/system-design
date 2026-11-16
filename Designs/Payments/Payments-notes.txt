@@ -193,7 +193,7 @@ THE DESIGN ON ONE PAGE — revise this first
         - One owner per table (not per DB server): only the owner writes and changes the schema.
            Other services ask the owner, via its API or events.
         - Reads scale with more instances + Postgres read replicas, no new service needed.
-        - Split reads out only when reads ≫ writes or need a different store (CQRS → Concepts/ElasticSearch.txt).
+        - Split reads out only when reads ≫ writes or need a different store (CQRS → Concepts/ElasticSearch.md).
 
   3.2 ORDER OF WRITES
 
@@ -314,7 +314,7 @@ THE DESIGN ON ONE PAGE — revise this first
     - FCM = Firebase Cloud Messaging (Android), APNs = Apple Push Notification service (iOS).
     - A payment has exactly ONE final result, usually within seconds → a WebSocket (persistent connection, connection
        registry, reconnect handling) to deliver one message is poor value.
-    See: Concepts/networking.txt §8.3
+    See: Concepts/networking.md §10.5
 
   5.4 WHAT THE INDUSTRY DOES
 
@@ -431,7 +431,7 @@ THE DESIGN ON ONE PAGE — revise this first
     ✅ Fix: sort key = TIMEUUID (Cassandra type: time + node ID + clock sequence) → unique AND time-ordered → both rows kept.
        DynamoDB: "<timestamp>#<random id>" or ULID / UUIDv7.
     Note: the audit log only RECORDS both events. Which status WINS is decided on the Payments table (SQL).
-    See: Concepts/Cassandra.txt §3.1 (primary key) and §3.2 (TIMEUUID)
+    See: Concepts/Cassandra.md §3.1 (primary key) and §3.2 (TIMEUUID)
 
   7.2 DATA-MODEL MISTAKES
 
@@ -506,7 +506,7 @@ THE DESIGN ON ONE PAGE — revise this first
       ✅ Fix: txId = time + LOGICAL shard + counter (Snowflake / Instagram style). Logical shard = hash(userId) % 8192,
          fixed forever; a mapping table says which node holds each logical shard.
       Result: Any txId routes straight to its shard, and adding nodes never breaks old txIds.
-      See: Concepts/databases.txt 9.3 (logical shards), 9.4 (distributed ID generation)
+      See: Concepts/databases.md 9.3 (logical shards), 9.4 (distributed ID generation)
 
     (20) Used Kafka terms for Postgres replication
       Mistake: "min ISR, acks = all" for the Payments DB.
@@ -522,4 +522,4 @@ THE DESIGN ON ONE PAGE — revise this first
          Example: N = 3, W = 2 → one node can be down and writes still succeed, with every acknowledged write on 2 machines.
       - Same idea, different names: Kafka acks = all waits for all IN-SYNC replicas (the ISR) with min.insync.replicas as the
          floor; Postgres uses ANY k of the standbys; Cassandra uses the QUORUM consistency level.
-      See: Concepts/databases.txt Part 8 (strong consistency vs fault tolerance, quorum)
+      See: Concepts/databases.md §8.1 (strong consistency vs fault tolerance, quorum)

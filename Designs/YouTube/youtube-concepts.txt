@@ -86,7 +86,7 @@
 │ Search index        │ Elasticsearch, built from the metadata                       │
 └─────────────────────┴──────────────────────────────────────────────────────────────┘
 
-  • The DB holds the pointer, S3 holds the bytes (see databases.txt Part 7).
+  • The DB holds the pointer, S3 holds the bytes (see databases.md §7.3).
   • Upload = presigned URL + multipart upload → the client sends chunks directly to S3.
   • A 5 GB upload must be RESUMABLE (ListParts tells the client which parts S3 already has).
   • On CompleteMultipartUpload, S3 stitches them back into one object, original.mov.
@@ -494,7 +494,7 @@
 │ API / metadata service   │ Video info, comments, likes. Sharded SQL or NoSQL.        │
 ├──────────────────────────┼───────────────────────────────────────────────────────────┤
 │ Search                   │ Elasticsearch over title, description, tags               │
-│                          │ (see ElasticSearch.txt).                                  │
+│                          │ (see ElasticSearch.md).                                   │
 ├──────────────────────────┼───────────────────────────────────────────────────────────┤
 │ Recommendations          │ Offline ML + feature store. Results cached in Redis.      │
 ├──────────────────────────┼───────────────────────────────────────────────────────────┤
