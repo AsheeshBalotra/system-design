@@ -1,5 +1,45 @@
 # Database Notes (System Design interviews)
 
+## Table of contents
+
+Foundations:
+- [1. ACID properties](#1-acid-properties)
+- [2. WAL (write-ahead log) and fsync](#2-wal-write-ahead-log-and-fsync)
+- [3. Primary key and foreign key](#3-primary-key-and-foreign-key)
+- [4. Indexes ⭐](#4-indexes-)
+
+SQL querying:
+- [5. SQL query execution order (write vs run order)](#5-sql-query-execution-order-write-vs-run-order)
+- [6. NOT IN clause (and the NULL trap)](#6-not-in-clause-and-the-null-trap)⭐
+- [7. Aggregate methods (SQL)](#7-aggregate-methods-sql)
+
+Choosing and storing data:
+- [8. SQL vs NoSQL](#8-sql-vs-nosql)
+- [9. DynamoDB](#9-dynamodb)
+- [10. Primary key in SQL vs NoSQL, and how writes are done ⭐](#10-primary-key-in-sql-vs-nosql-and-how-writes-are-done-)
+- [11. Blob storage: S3 (AWS), Google Cloud Storage ⭐](#11-blob-storage-s3-aws-google-cloud-storage-)
+	- [11.6 S3 multipart upload ⭐](#116-s3-multipart-upload-)
+- [12. Large file upload (Dropbox / Drive style)](#12-large-file-upload-dropbox--drive-style)
+
+Scaling:
+- [13. Replication ⭐](#13-replication-)
+- [14. Sharding ⭐](#14-sharding-)
+	- [14.2 Consistent hashing ⭐](#142-consistent-hashing-)
+	- [14.3 Logical shards (fixed hash slots) ⭐](#143-logical-shards-fixed-hash-slots-)
+	- [14.4 Distributed ID generation ⭐](#144-distributed-id-generation-)
+	- [14.5 Encode: building a txId with the shard inside ⭐](#145-encode-building-a-txid-with-the-shard-inside-)
+	- [14.6 Decode: finding the shard from a txId ⭐](#146-decode-finding-the-shard-from-a-txid-)
+- [15. Combining replication + sharding](#15-combining-replication--sharding)
+
+Distributed systems and applied:
+- [16. Two-phase commit (2PC)](#16-two-phase-commit-2pc)
+- [17. CDC (change data capture) ⭐](#17-cdc-change-data-capture-)
+- [18. Search at scale (Elasticsearch + CQRS): see `ElasticSearch.md`](#18-search-at-scale-elasticsearch--cqrs-see-elasticsearchmd)
+- [19. Trace a request (ties sections 2, 13, 17, 18 together)](#19-trace-a-request-ties-sections-2-13-17-18-together)
+- [20. Geohash: storing and searching location data in a B-tree](#20-geohash-storing-and-searching-location-data-in-a-b-tree)
+
+---
+
 **Abbreviations**
 - **2PC:** two-phase commit
 - **ACID:** atomicity, consistency, isolation, durability
@@ -7,7 +47,6 @@
 - **CDC:** change data capture
 - **CDN:** content delivery network
 - **CQRS:** command query responsibility segregation
-- **GCS:** Google Cloud Storage
 - **HA:** high availability
 - **IAM:** Identity and Access Management (AWS permissions)
 - **ISR:** in-sync replicas (Kafka)
@@ -15,140 +54,49 @@
 - **LSN:** log sequence number (a position in the WAL)
 - **MVCC:** multi-version concurrency control
 - **NPCI:** National Payments Corporation of India
-- **NVMe:** Non-Volatile Memory Express
-- **PITR:** point-in-time recovery
 - **PK / SK:** primary key / sort key (in DynamoDB, PK = partition key)
-- **UUID:** Universally Unique Identifier
 - **WAL:** write-ahead log
-
-Related: `Cassandra.md` (NoSQL key design), `ElasticSearch.md` (search and CQRS), `Redis_Cache.md` (caching).
-
-## Contents
-
-Foundations:
-
-1. ACID properties: isolation levels, transaction lifecycle
-2. WAL (write-ahead log) and fsync
-3. Indexes: B+ tree, clustered vs non-clustered, composite and leftmost prefix (important)
-4. Primary key and foreign key
-   - 4.1 Primary key in SQL vs NoSQL, and how writes are done (important). Also in section 3.1 of `Cassandra.md`.
-
-Choosing the right database:
-
-5. SQL vs NoSQL (full guide: section 15 of `Cassandra.md`)
-6. DynamoDB (deep dive: sections 2–16 of `Cassandra.md`)
-7. Blob storage: S3 / GCS (important)
-   - 7.1 What blob storage is
-   - 7.2 S3 vs database vs block storage
-   - 7.3 The DB holds the pointer, S3 holds the bytes
-   - 7.4 Upload flow
-   - 7.5 Presigned URLs
-   - 7.6 Multipart upload (important)
-   - 7.7 ETags
-   - 7.8 Download flow
-   - 7.9 Interview one-liner
-
-Scaling:
-
-8. Replication: models, sync vs async (important)
-   - 8.1 Strong consistency vs fault tolerance: the quorum idea
-   - 8.2 Replication lag: 3 consistency problems
-   - 8.3 Replication vs backup
-9. Sharding (important)
-   - 9.1 Basics
-   - 9.2 Consistent hashing (important)
-   - 9.3 Logical shards (important)
-   - 9.4 Distributed ID generation (important)
-   - 9.5 Cons and fixes
-10. Replication + sharding combined
-
-Distributed systems:
-
-11. Two-phase commit (2PC)
-12. CDC (change data capture) (important)
-13. Search at scale (Elasticsearch + CQRS): see `ElasticSearch.md`
-14. Trace a request (ties sections 2, 8, 12, 13 together)
-
-Applied:
-
-15. Large file upload (Dropbox / Drive style)
-16. Geohash in a B-tree (deep dive: `Designs/Uber/Uber-notes.txt`)
-    - 16.1 How a geohash is calculated
-    - 16.2 How B-trees store and search geohashes
-
-SQL querying:
-
-17. SQL query execution order (write vs run order)
-18. NOT IN clause (and the NULL trap)
-19. Aggregate methods (SQL)
-    - 19.1 SUM()
-
-## Cheat sheet
-
-Scaling thresholds (sections 8–10):
-
-| Signal                            | Do                             |
-|-----------------------------------|--------------------------------|
-| Reads > ~10k/sec (past the cache) | Add replicas                   |
-| Writes > ~5k/sec                  | Shard                          |
-| Data > ~2 TB                      | Shard                          |
-| HA / durability needed            | Replicate (regardless of load) |
-
-- Why (section 2, WAL + fsync): every `COMMIT` = 1 fsync (~0.1–0.5 ms on SSD), so one SSD-backed leader tops out around ~5k–10k writes/sec. "Writes > ~5k/sec → shard" = you've hit what one WAL / fsync can serialize.
-- Reads have no fsync, so they scale with cache + replicas instead of sharding → a higher threshold.
-
-Throughput (one node):
-- SQL writes → see the HDD / SSD / NVMe table in section 2 (limited by fsync).
-- SQL reads → HDD ~100–500/sec, SSD ~10k–50k/sec.
-- Redis → ~100k–500k reads/sec.
-
-Which database (section 5):
-- Relational + ACID + joins → PostgreSQL.
-- Flexible docs, changing schema → MongoDB.
-- Key lookup, huge scale, managed → DynamoDB (sections 15–16 of `Cassandra.md`).
-- Large files → S3 + a DB for metadata (section 7).
-
-Distributed transactions:
-- Strong consistency, short transactions → 2PC (section 11).
-- High availability, long transactions → Saga.
-
-Sync data between systems:
-- Real-time, low overhead → CDC (Debezium + Kafka) (section 12).
 
 ---
 
 ## 1. ACID properties
 
-| Property    | Meaning               | Achieved by             |
-|-------------|-----------------------|-------------------------|
-| Atomicity   | All or nothing        | WAL + rollback          |
-| Consistency | Valid state → valid   | Constraints + app logic |
-| Isolation   | No interference       | Locks + MVCC            |
-| Durability  | Committed = permanent | WAL + fsync             |
+**Transaction:** a group of reads and writes that the database treats as one unit.
 
-- **Atomicity:** the WAL stores old + new values → a crash before `COMMIT` = undo, after = redo.
-- **Consistency:** `CHECK` constraints, foreign keys, `UNIQUE`; the app validates business rules.
-- **Isolation:** locks (`SELECT FOR UPDATE`) + MVCC (multi-version concurrency control: multiple row versions).
-- **Durability:** WAL + fsync → block until it is on disk → then return "COMMIT OK".
+The example in sections 1, 2 and 4 is a transfer: A (500) pays B (200) 100, so debit A, then credit B.
 
-Isolation levels (weakest → strongest; each prevents more anomalies, and costs more):
+| Property    | Meaning                                                                               | Achieved by                      |
+|-------------|---------------------------------------------------------------------------------------|----------------------------------|
+| Atomicity   | All changes of a transaction happen, or none do, even if it fails or crashes halfway  | Old row versions + commit record |
+| Consistency | A transaction takes the data from one valid state to another: no rule is left broken  | Constraints + app logic          |
+| Isolation   | Transactions running at the same time do not see each other's half-finished changes   | Locks + MVCC                     |
+| Durability  | Once the database says "committed", the change survives a crash, restart or power cut | WAL + fsync                      |
 
-| Level            | Dirty read | Non-repeatable read | Phantom read | Speed   |
-|------------------|------------|---------------------|--------------|---------|
-| Read Uncommitted | Possible   | Possible            | Possible     | Fastest |
-| Read Committed   | Prevented  | Possible            | Possible     | Fast    |
-| Repeatable Read  | Prevented  | Prevented           | Possible     | Medium  |
-| Serializable     | Prevented  | Prevented           | Prevented    | Slowest |
+**Atomicity:**
+- A crash between the debit and the credit must not lose the 100.
+- Old row versions are kept until the transaction ends. No commit record in the WAL (the log of changes) → changes do not count.
 
-- **Defaults:** Read Committed (Postgres), Repeatable Read (MySQL InnoDB).
-- **Anchor:** "Bank transfer (read balance, deduct, write)?" → Serializable, or Repeatable Read + row locks. It must prevent phantom / non-repeatable reads, or two transfers could both read the same stale balance.
-- "Just displaying a dashboard?" → Read Committed is fine (cheaper).
+**Consistency:**
+- Every rule still holds afterwards: `CHECK (balance >= 0)`, `UNIQUE`, foreign keys. The app checks the rest.
+- **Trap:** in PostgreSQL one failed statement aborts the whole transaction: `ROLLBACK` before running anything else.
+- Replication uses "consistency" differently: whether a read sees the latest write.
+
+**Isolation:**
+- Two transfers can both read 500, then each writes its own result, so one debit is lost.
+- Fix: lock the row (`SELECT ... FOR UPDATE`), or calculate in one statement (`SET balance = balance - 100`).
+- Locks make writers wait. MVCC keeps row versions, so plain reads do not wait.
+
+**Durability:**
+- The WAL is fsynced before "COMMIT OK", so a power cut after "success" loses nothing.
+- **fsync:** a system call that blocks until the data is physically on disk, not just in OS RAM (section 2).
+- It covers a crash, not a dead disk: that needs replication.
 
 Transaction lifecycle:
 ```
 BEGIN → execute (memory + WAL) → COMMIT (fsync WAL) → return OK → async write data
-On crash: replay WAL → REDO committed, UNDO uncommitted.
+On crash: replay WAL → committed changes are restored; uncommitted ones are ignored
 ```
+Atomicity and durability both depend on a log that survives a crash, which is the next section.
 
 ---
 
@@ -156,113 +104,44 @@ On crash: replay WAL → REDO committed, UNDO uncommitted.
 
 **What:** write **all** changes to a sequential log **first**, fsync to disk, **then** return `COMMIT`.
 
-**Why:** no committed transaction is lost, even on a crash.
+**Why:** no committed transaction is lost, even on a crash. Writing the table pages at commit instead is slow (random writes) and a crash can leave them half done.
 
-How the WAL works:
-```
-      APPLICATION
-           │
-           │ UPDATE users SET balance = 500 WHERE id = 1
-           ▼
-  ┌──────────────────────────────────────────────────────────────────┐
-  │                        DATABASE                                  │
-  │                                                                  │
-  │   1. Write change ───────▶ ┌─────────────┐                       │
-  │      to WAL                │   WAL LOG   │  (append-only,        │
-  │      (sequential)          │   LSN:1001  │   sequential)         │
-  │                            └─────────────┘                       │
-  │   2. fsync(WAL) ← BLOCK until physically on disk (DURABLE!)      │
-  │                                                                  │
-  │   3. Return "COMMIT OK" ──────────────────────────────────────▶  │
-  │                                                                  │
-  │   4. Later (async): ───────▶ ┌─────────────┐                     │
-  │      apply to                │ DATA FILES  │  (random I/O)       │
-  │      actual tables           └─────────────┘                     │
-  └──────────────────────────────────────────────────────────────────┘
-```
+**Stores:** change records, commit / abort records, an LSN per record, checkpoint markers (where recovery starts).
 
-- **Key:** `COMMIT` returns after the WAL fsync (step 2), not after the data files are updated (step 4).
-- **Why sequential is fast:** the WAL is append-only → ~100-200 MB/s; data files are random pages → ~1-10 MB/s.
+How the WAL works for the transfer:
+```
+1. Write the change to the WAL
+   (append-only, sequential; each record has an LSN)
+2. fsync the WAL
+   (blocks until it is on disk: durable)
+3. Return "COMMIT OK" to the app
+4. Later (async), write to the data files
+   (the actual tables, random I/O)
+```
+- **Key:** `COMMIT` returns after step 2, before the data files are updated.
+- Reads still see the new values: the pages change in RAM at once.
+- After a crash, the WAL is replayed.
+- **Why sequential is fast:** append-only → ~100-200 MB/s; random pages → ~1-10 MB/s (HDD figures).
 
 **fsync:** a system call that blocks until data is physically on disk.
-- Without fsync: data sits in the OS buffer (RAM) → crash = lost.
-- With fsync: data is on disk → crash = safe.
+- Without it (`write()` alone): data sits in the OS buffer (RAM) → power cut or OS crash = lost.
+- With it: data is on disk → crash = safe.
 
 SQL write throughput (limited by fsync):
 ```
 HDD:  ~5-10ms fsync  → ~100-200 writes/sec
 SSD:  ~0.1-0.5ms     → ~1k-10k writes/sec
-NVMe: ~0.02-0.1ms    → ~5k-20k writes/sec
+NVMe: ~0.02-0.1ms    → ~10k-50k writes/sec
 ```
+- **Group commit:** commits arriving together share one fsync, so real throughput can be higher than this.
 
-The WAL powers crash recovery, replication, PITR (point-in-time recovery) and CDC.
+The WAL powers crash recovery, replication, PITR (restore a backup, then replay to a chosen moment) and CDC.
 
 ---
 
-## 3. Indexes (important)
+## 3. Primary key and foreign key
 
-**What:** a separate B+ tree storing the indexed column values, sorted, + pointers to rows.
-
-**Why:** turns an O(n) full scan into an O(log n) lookup.
-
-A B+ tree is not a binary tree:
-
-| Property          | Binary tree | B+ tree     |
-|-------------------|-------------|-------------|
-| Children per node | 2           | 100-500+    |
-| Height (1M rows)  | ~20 levels  | ~3-4 levels |
-| Disk reads/lookup | ~20         | ~3-4        |
-
-B+ tree structure:
-```
-                         ┌─────────────────────┐
-                         │  [50, 100, 150]     │  ← Internal node (keys only)
-                         └──────────┬──────────┘
-              ┌──────────────┬──────┴───────┬──────────────┐
-              ▼              ▼              ▼              ▼
-     ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌────────────┐
-     │ 10,20,30,40│→ │ 55,60,70,80│→ │105,110,120 │→ │155,160,170 │
-     │  (leaf)    │  │  (leaf)    │  │  (leaf)    │  │  (leaf)    │
-     └────────────┘  └────────────┘  └────────────┘  └────────────┘
-           ↓              ↓              ↓              ↓
-        row ptrs       row ptrs       row ptrs       row ptrs
-```
-
-- Internal nodes: keys only (navigation).
-- Leaf nodes: keys + pointers to rows.
-- Leaves are linked → fast range scans (`WHERE age BETWEEN 20 AND 40`).
-
-**Clustered vs non-clustered:**
-- **Clustered:** rows are stored in the B+ tree leaves (1 per table, usually the primary key).
-- **Non-clustered:** a separate structure, key + pointer (a table can have many).
-
-**Trade-off:** reads get faster, O(n) → O(log n); writes get slower, O(1) → O(log n).
-
-Index syntax:
-```sql
-CREATE INDEX idx_email ON users(email);                    -- single column
-CREATE INDEX idx_user_date ON orders(user_id, created_at); -- composite
-CREATE UNIQUE INDEX idx_email ON users(email);             -- enforces uniqueness
-DROP INDEX idx_email;
-
--- Check if the index is used:
-EXPLAIN ANALYZE SELECT * FROM users WHERE email = 'ash@mail.com';
--- → look for "Index Scan" (good) vs "Seq Scan" (full table scan)
-```
-
-Composite index + leftmost prefix: `INDEX(user_id, created_at)` works for:
-```
-Yes: WHERE user_id = 1
-Yes: WHERE user_id = 1 AND created_at > '2024-01-01'
-No:  WHERE created_at > '2024-01-01'   (can't skip user_id)
-```
-
-- **When to index:** `WHERE`, `JOIN` and `ORDER BY` columns, foreign keys.
-- **Avoid for:** write-heavy tables, low-cardinality columns, rarely queried columns.
-
----
-
-## 4. Primary key and foreign key
+To find a stored row, or point to it from another table, each row needs an identity.
 
 **Primary key:** uniquely identifies each row. No duplicates, no nulls.
 
@@ -274,70 +153,140 @@ Referential integrity:
 
 NoSQL: no foreign keys, no joins → denormalize instead.
 
-### 4.1 Primary key in SQL vs primary key in NoSQL, and how writes are done (important)
+**Denormalize:** store a copy of related data together (e.g. the user's name inside each order), so one read needs no join. The cost: every copy must be updated when the data changes.
 
-- In **both**: primary key = uniquely identifies **one** row. Two rows can never share the same primary key.
-- Difference: Cassandra's primary key has **two** parts with **two** jobs.
-
-|                                      | SQL                                         | Cassandra                                                |
-|--------------------------------------|---------------------------------------------|----------------------------------------------------------|
-| Primary key's job                    | Identify one row                            | Identify one row (same)                                  |
-| Several columns?                     | Yes: composite PK, e.g. (order_id, line_no) | Yes: partition key + clustering key                      |
-| Decides which machine holds the row? | No: the table lives on one server           | **Yes:** the partition-key part picks the node           |
-| Decides row order on disk?           | Not something you design for                | **Yes:** the clustering part sorts rows in the partition |
-
-- A Cassandra primary key = a composite key: the 1st part says **where** the row lives, the rest says in what **order**.
-
-Example, WhatsApp messages (one chat → many messages):
-```
-PRIMARY KEY ((chat_id), sent_at)
-              └ partition  └ clustering (sort)
-Writes:
-  (chat_A, 10:00:01) "hi"
-  (chat_A, 10:00:05) "how are you"
-  (chat_B, 10:00:07) "meeting at 5?"
-  (chat_A, 10:00:09) "free today?"
-How Cassandra stores them:
-  Node 3 ── Partition chat_A ─────────────────────────
-            │ sent_at  │ text          │
-            │ 10:00:01 │ hi            │  ← row (chat_A, 10:00:01)
-            │ 10:00:05 │ how are you   │  ← row (chat_A, 10:00:05)
-            │ 10:00:09 │ free today?   │  ← row (chat_A, 10:00:09)
-  Node 7 ── Partition chat_B ─────────────────────────
-            │ 10:00:07 │ meeting at 5? │  ← row (chat_B, 10:00:07)
-```
-
-- 3 rows in chat_A: each has a **different** full primary key, stored sorted by time.
-- "Last 50 messages of chat_A" = **one** fast read from **one** node.
-
-**Risk: what if the key is only chat_id?** `PRIMARY KEY ((chat_id))`
-```
-Partition chat_A
-          │ text: "free today?" │  ← ONE row; "hi" and "how are you" were OVERWRITTEN
-```
-
-- Every message had the same primary key (chat_A) → each write replaced the previous one.
-
-How a write to an existing primary key behaves:
-
-| Database                    | Write with an existing primary key                                      | Result for a log of 4 entries |
-|-----------------------------|-------------------------------------------------------------------------|-------------------------------|
-| Cassandra                   | Always an **upsert**: silently overwrites, last write wins              | 1 row, last value (wrong)     |
-| DynamoDB                    | PutItem **replaces** the whole item; UpdateItem changes some attributes | 1 item, last value (wrong)    |
-| DynamoDB + condition        | attribute_not_exists → the write is **rejected**                        | 1 item, first value (wrong)   |
-| SQL INSERT / MongoDB insert | **Error**: duplicate key                                                | 1 record, first value (wrong) |
-
-- Overwrite or error: the same key never gives 4 records. Each entry needs its **own** unique primary key.
-
-Same table in SQL: `CREATE TABLE messages (chat_id ..., sent_at ..., text ..., PRIMARY KEY (chat_id, sent_at));`
-- The uniqueness rule is **identical**: same (chat_id, sent_at) = same row.
-- Difference: SQL has no idea of "chat_A's rows live on node 3, stored sorted"; Cassandra designs storage around it.
-
-**Rule:** many records share one **owner** (chat, driver, user) → put the owner in the **partition** key, and something **different** per record in the **clustering** key. Nothing different in the key → records collapse into **one** row.
+A key identifies a row. Finding it quickly is the job of an index.
 
 ---
 
-## 5. SQL vs NoSQL
+## 4. Indexes ⭐
+
+**What:** a separate B+ tree holding the indexed column values, sorted, with pointers to the rows.
+
+**Why:** each transfer adds a row to `transactions`. Finding A's payments without an index reads every row, O(n). With one it is O(log n).
+
+### 4.1 Why a B+ tree makes lookups fast
+
+- **B+ tree:** a sorted, balanced tree with many keys and children per node (a binary tree has 1 key and 2 children), and all row pointers in its leaves.
+- **Page:** the fixed-size block (8 KB in PostgreSQL) that the database reads and writes.
+- The DB reads disk one page at a time, and one node fills one page with 100-500+ keys.
+- So 1M rows need only ~3-4 levels (~3-4 disk reads). A binary tree needs ~20.
+
+B+ tree structure:
+```
+              [50, 100, 150]
+      /         |         |          \
+[10..40] → [55..80] → [105..120] → [155..170]
+```
+- Internal nodes: keys only (navigation).
+- Leaf nodes: keys + pointers to rows.
+- Leaves are linked → fast range scans (`BETWEEN`).
+
+### 4.2 Clustered vs non-clustered index
+
+- **Clustered:** the leaves hold the rows themselves. 1 per table, usually the primary key.
+- **Non-clustered:** the leaves hold a pointer, so one more hop to the row. Many per table.
+- PostgreSQL has no clustered index: every index points into the table itself.
+
+### 4.3 Composite index and the leftmost prefix
+
+**Composite index:** one index on two or more columns, sorted by the first column, then by the next within each value of the first.
+
+**Leftmost prefix:** a query can use it only if it filters on the columns from the left, without skipping one.
+
+With `INDEX(payer_id, created_at)`:
+```
+Yes: WHERE payer_id = 'A'
+Yes: WHERE payer_id = 'A' AND created_at > '2024-01-01'
+No:  WHERE created_at > '2024-01-01'   (can't skip payer_id)
+```
+### 4.4 Index cost, and when to add one
+
+- **Trade-off:** reads get faster, but every write must also update each index. Indexes take disk space.
+- **When to index:** `WHERE`, `JOIN` and `ORDER BY` columns, foreign keys.
+- **Avoid for:** write-heavy tables, low-cardinality columns, rarely queried columns.
+- **Low-cardinality column:** one with only a few distinct values, such as a status.
+
+Index syntax:
+```sql
+CREATE INDEX idx_payer_date ON transactions(payer_id, created_at);
+CREATE UNIQUE INDEX uq_payer_key ON transactions(payer_id, idempotency_key);
+
+EXPLAIN ANALYZE SELECT * FROM transactions WHERE payer_id = 'A';
+-- "Index Scan" is good, "Seq Scan" reads the whole table
+```
+- The unique index stops a retried payment with the same key from being inserted twice.
+
+---
+
+## 5. SQL query execution order (write vs run order)
+
+You **write** SELECT first, but the database **runs** the clauses in this order:
+```
+1. FROM      get the base table(s)
+2. JOIN      combine them into one row set
+3. WHERE     filter ROWS (before grouping)
+4. GROUP BY  collapse rows into groups
+5. HAVING    filter GROUPS (after aggregation)
+6. SELECT    pick / compute columns, apply aliases
+7. ORDER BY  sort the result
+8. LIMIT     keep N rows
+```
+
+**Interview one-liner:** "You write SELECT → FROM → … → ORDER BY → LIMIT, but the DB executes FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT."
+
+---
+
+## 6. NOT IN clause (and the NULL trap)⭐
+
+**What:** filters rows whose value does **not** match **any** value in a list (or subquery).
+
+Employees who are not anyone's manager:
+```sql
+SELECT first_name FROM employees
+WHERE employee_id NOT IN (
+    SELECT manager_id FROM employees WHERE manager_id IS NOT NULL
+);
+```
+**Trap:** if the subquery returns even **one** NULL, `NOT IN` silently returns **zero** rows:
+```sql
+WHERE employee_id NOT IN (SELECT manager_id FROM employees)  -- DANGEROUS
+```
+**Why:** SQL has three truth values (TRUE / FALSE / UNKNOWN). Comparing with NULL gives UNKNOWN, so `NOT IN` is never TRUE.
+
+Fix: filter out the NULLs (as in the first query), or better, use `NOT EXISTS`, which is immune:
+```sql
+SELECT first_name FROM employees e1
+WHERE NOT EXISTS (
+    SELECT 1 FROM employees e2 WHERE e2.manager_id = e1.employee_id
+);
+```
+
+---
+
+## 7. Aggregate methods (SQL)
+
+### 7.1 SUM()
+
+**What:** adds up the numeric values of a column across a set of rows.
+- Without `GROUP BY` → **one** total for all the rows.
+- With `GROUP BY` → **one total per group**.
+- `WHERE` filters **rows** before summing (execution order, section 5).
+- `HAVING` filters **groups** by their total, after summing.
+- **NULL handling:** NULLs are ignored (not treated as 0). An all-NULL group gives NULL, not 0.
+
+All of them together:
+```sql
+SELECT department_id, SUM(salary) AS total_salary
+FROM employees
+WHERE department_id <> 10
+GROUP BY department_id
+HAVING SUM(salary) > 150000;
+```
+
+---
+
+## 8. SQL vs NoSQL
 
 | Question         | PostgreSQL     | MongoDB          | DynamoDB        |
 |------------------|----------------|------------------|-----------------|
@@ -353,7 +302,7 @@ See also: the full "how to choose" checklist and SQL vs NoSQL table in section 1
 
 ---
 
-## 6. DynamoDB
+## 9. DynamoDB
 
 **What:** AWS's managed, serverless NoSQL database, with single-digit-ms latency at any scale.
 
@@ -367,20 +316,64 @@ See also: the deep dive (partition / sort key design, hot partitions, GSI vs LSI
 
 ---
 
-## 7. Blob storage: S3 (AWS), Google Cloud Storage (important)
+## 10. Primary key in SQL vs NoSQL, and how writes are done ⭐
 
-### 7.1 What blob / object storage is
+Cassandra's primary key has **two** parts with **two** jobs:
+
+|                                      | SQL                                         | Cassandra                                                |
+| ------------------------------------ | ------------------------------------------- | -------------------------------------------------------- |
+| Primary key's job                    | Identify one row                            | Identify one row (same)                                  |
+| Several columns?                     | Yes: composite PK, e.g. (order_id, line_no) | Yes: partition key + clustering key                      |
+| Decides which machine holds the row? | No: the table lives on one server           | **Yes:** the partition-key part picks the node           |
+| Decides row order on disk?           | Not something you design for                | **Yes:** the clustering part sorts rows in the partition |
+|                                      |                                             |                                                          |
+
+Example, WhatsApp messages (one chat → many messages):
+```
+PRIMARY KEY ((chat_id), sent_at)
+              └ partition  └ clustering (sort)
+
+Node 3 ── Partition chat_A
+          │ 10:00:01 │ hi            │
+          │ 10:00:05 │ how are you   │
+          │ 10:00:09 │ free today?   │
+Node 7 ── Partition chat_B
+          │ 10:00:07 │ meeting at 5? │
+```
+- Each row has a **different** full primary key, stored sorted by time.
+- "Last 50 messages of chat_A" = **one** fast read from **one** node.
+
+**Risk:** with only `PRIMARY KEY ((chat_id))`, every message of a chat has the same key, so each write **overwrites** the last one.
+
+How a write to an existing primary key behaves:
+
+| Database                    | Write with an existing primary key                                      | Result for a log of 4 entries |
+|-----------------------------|-------------------------------------------------------------------------|-------------------------------|
+| Cassandra                   | Always an **upsert**: silently overwrites, last write wins              | 1 row, last value (wrong)     |
+| DynamoDB                    | PutItem **replaces** the whole item; UpdateItem changes some attributes | 1 item, last value (wrong)    |
+| DynamoDB + condition        | attribute_not_exists → the write is **rejected**                        | 1 item, first value (wrong)   |
+| SQL INSERT / MongoDB insert | **Error**: duplicate key                                                | 1 record, first value (wrong) |
+
+- Overwrite or error: the same key never gives 4 records. Each entry needs its **own** unique primary key.
+
+**Rule:** many records share one **owner** (chat, driver, user) → put the owner in the **partition** key, and something **different** per record in the **clustering** key. Nothing different in the key → records collapse into **one** row.
+
+See also: section 3.1 of `Cassandra.md`.
+
+---
+
+## 11. Blob storage: S3 (AWS), Google Cloud Storage ⭐
+
+### 11.1 What blob / object storage is
 
 **BLOB:** Binary Large Object. Blob / object storage stores big, unstructured files (S3, Google Cloud Storage, Azure Blob).
 
 - Data is stored as **objects** in **buckets**: key ("photos/42.jpg") → bytes + metadata.
-- **Flat namespace**, no real folders:
-  - "photos/2026/beach.jpg" is **one** key; the slashes are ordinary characters, and the console only groups keys by prefix to show "folders".
-  - So a folder can't be created, renamed or deleted in one step: you copy or delete every object with that prefix.
+- **Flat namespace**, no real folders: slashes are just part of the key (the console only shows prefixes as folders), so renaming a "folder" means copying every object under that prefix.
 - Objects are **immutable**: to change a file, upload a whole new object.
 - Very durable ("11 nines": copies across machines and zones), strong read-after-write consistency, cheap per GB.
 
-### 7.2 S3 vs database vs block storage
+### 11.2 S3 vs database vs block storage
 
 |          | S3 / blob storage                         | Database                             | Block storage                                    |
 |----------|-------------------------------------------|--------------------------------------|--------------------------------------------------|
@@ -391,7 +384,7 @@ See also: the deep dive (partition / sort key design, hot partitions, GSI vs LSI
 
 - EBS = Elastic Block Store, AWS's block storage.
 
-### 7.3 Pattern in practice: the DB holds a pointer, S3 holds the bytes
+### 11.3 Pattern in practice: the DB holds a pointer, S3 holds the bytes
 
 Example, one uploaded photo:
 ```
@@ -401,58 +394,42 @@ S3      photos/42.jpg → [8 MB of bytes]
 
 **Why not keep the file in the DB:** it bloats the DB and its backups, burns expensive IOPS (disk input/output operations per second) and connections streaming bytes, and a DB can't serve files over HTTP / a CDN.
 
-### 7.4 File upload flow
+### 11.4 File upload flow
 
 1. The client asks your API for permission to upload.
-2. The API returns a **presigned URL** (7.5).
+2. The API returns a **presigned URL** (11.5).
 3. The client uploads straight to S3: the bytes never pass through your app servers, so they are not a **bandwidth bottleneck**.
 4. S3 emits an **event** (SQS / SNS / Lambda) → a worker saves the metadata row to the DB, makes thumbnails, transcodes video, etc.
 
-### 7.5 Presigned URLs
+### 11.5 Presigned URLs
 
 **What:** a normal S3 URL with a **signature + expiry** in its query string. Whoever holds it can do **one** operation (e.g. PUT or GET this key) until it expires, with no AWS credentials needed.
 
-How it is generated (on **your** backend, not by S3):
-1. The backend runs with an IAM role allowed to do the operation (e.g. `s3:PutObject` on this bucket).
-2. It calls the AWS SDK (the call is below).
-3. The SDK signs **locally** (AWS Signature V4 = HMAC-SHA256 over method + bucket/key + expiry + signed headers, with the role's secret key) → no call to S3, so it is fast and free.
-4. The result is a URL like the one below.
-5. The backend returns this URL to the client in its HTTP response; the client PUTs the file to it.
-
-Steps 2 and 4, the SDK call and the URL it returns:
-```
-url = s3.generate_presigned_url("put_object", Params={"Bucket": "my-bucket", "Key": "photos/9f1c.jpg", "ContentType": "image/jpeg"}, ExpiresIn=900)
-
-https://my-bucket.s3.amazonaws.com/photos/9f1c.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=…&X-Amz-Date=…&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=<signature>
-```
+**How:** your backend signs the URL **locally** with its IAM role (e.g. `s3:PutObject`), using AWS Signature V4, so there is no call to S3. It returns the URL, and the client PUTs the file to it.
 
 Security rules:
 - It is a **bearer token**: anyone holding it can use it until it expires → keep the expiry **short** (minutes), and use HTTPS. Max lifetime 7 days; a URL signed with temporary role credentials dies when they expire.
 - **You** choose the object key (never a client-supplied path), so users can't overwrite each other's files.
 - Least-privilege signing role (this bucket / prefix). Size or type limits → a presigned POST with conditions (e.g. `content-length-range`).
 
-### 7.6 S3 multipart upload (important)
+### 11.6 S3 multipart upload ⭐
 
-**Why:** without it, a big file is one long PUT request. If the connection drops at 90%, you start over, and a single PUT can't exceed 5 GB anyway. Multipart upload turns one big upload into many small, independent ones that S3 assembles at the end.
+**Why:** one big PUT starts over if the connection drops, and can't exceed 5 GB. Multipart upload splits it into independent parts that S3 assembles at the end.
 
 The three IDs:
 
-| ID         | Created by, when                         | How many                |
-|------------|------------------------------------------|-------------------------|
-| UploadId   | S3, at CreateMultipartUpload (the start) | **One** per file upload |
-| PartNumber | You (the client), for each chunk         | One per chunk           |
-| ETag       | S3, after each UploadPart succeeds       | One per chunk           |
+| ID         | Created by       | What it is for                                                              |
+|------------|------------------|-----------------------------------------------------------------------------|
+| UploadId   | S3, at the start | One per file; sent with every part, used to resume, abort or complete       |
+| PartNumber | The client       | The chunk's position (1, 2, 3…); parts may arrive out of order              |
+| ETag       | S3, per part     | Fingerprint of what S3 stored; sent back at Complete, a mismatch = rejected |
 
-- **UploadId:** the ID of the whole upload. Every part is sent with it; it is used again to resume, abort or complete.
-- **PartNumber:** the position of a chunk in the file (1, 2, 3…). S3 joins the parts in this order: they may arrive out of order.
-- **ETag:** a fingerprint of the part S3 stored = proof of what it received. Sent back at Complete; a mismatch = corruption → rejected.
-
-Steps:
-1. `CreateMultipartUpload` → UploadId.
-2. `UploadPart` (×N, in parallel, any order) → an ETag for each part.
-3. `CompleteMultipartUpload` with the {partNumber, ETag} list in ascending order → S3 stitches the parts.
-   - The object is **invisible** until this step (readers never see a half file).
-   - After that the parts no longer exist: S3 holds one object.
+Steps (with presigned URLs):
+1. The API calls `CreateMultipartUpload` → UploadId.
+2. It returns one presigned `UploadPart` URL per part.
+3. The client PUTs the parts in parallel and keeps each ETag from the response header (e.g. stored in the DB).
+4. The API calls `CompleteMultipartUpload` with the {partNumber, ETag} list in ascending order.
+   - The object is **invisible** until this step; after it, there is one object and no parts.
 
 Rules and limits:
 - Use it above ~100 MB; it is required above 5 GB.
@@ -460,60 +437,49 @@ Rules and limits:
 - Pick a part size ≥ file size ÷ 10,000 (e.g. 50 GB at 8 MB = 6,400 parts).
 - A failed part is retried alone.
 
-With presigned URLs (the client uploads directly to S3):
-1. The API calls `CreateMultipartUpload` → UploadId.
-2. It presigns one `UploadPart` URL per part (partNumber + UploadId) and returns the list.
-3. The client PUTs each part and keeps the ETag from each response header (the {partNumber, ETag} pairs, e.g. stored in the DB).
-4. The client tells the API, which calls `CompleteMultipartUpload`.
-
-**How the client calculates the parts (important).** A worked example: a 50 MB file, 8 MB parts.
-
-Step 1, choose a part size and count the parts:
+**How the client calculates the parts ⭐**
 ```
-part_size   = 8 MB                         (chosen by the client, or returned by your API)
-total_parts = ceil(file_size ÷ part_size)  → ceil(50 ÷ 8) = 7 parts
+total_parts = ceil(file_size ÷ part_size)
+part N      = bytes [(N-1) × part_size, min(N × part_size, file_size))
 ```
+- On resume: ask `ListParts(UploadId)` which parts S3 has, and upload only the missing ones with the same UploadId.
+- The file + part size + part number are enough to rebuild any part (in a browser: `file.slice(start, end)`).
 
-Step 2, each part number maps to a fixed byte range:
-```
-part N = bytes [ (N-1) × part_size ,  min(N × part_size, file_size) )
-  part 1 → bytes  0 MB –  8 MB
-  part 2 → bytes  8 MB – 16 MB
-  ...
-  part 7 → bytes 48 MB – 50 MB      (the last part is smaller, which is allowed)
-```
-
-- The client reads only that slice of the file (in a browser: `file.slice(start, end)`) and uploads it as part N.
-
-Step 3, on resume, compute what's missing:
-```
-all parts       = {1, 2, 3, 4, 5, 6, 7}
-S3 already has  = {1, 2, 4}        ← from ListParts(UploadId), via your API
-missing         = {3, 5, 6, 7}     ← upload only these
-```
-
-- For each missing number, the client recalculates that part's byte range, reads that slice of the **same** file and uploads it with the **same** UploadId.
-- The client does not need to remember the chunks themselves: the file + the part size + the part number are enough to rebuild any chunk.
-
-### 7.7 ETags: S3's per-part receipt
+### 11.7 ETags: S3's per-part receipt
 
 - **What:** a hash (MD5) of the part's bytes: proof of what S3 received.
 - Not always an MD5 (e.g. with AWS KMS, Key Management Service, encryption). For strict integrity, send a per-part checksum (Content-MD5 / CRC32 / SHA-256) → S3 rejects a corrupted part on arrival.
 - **Multipart quirk:** the final ETag = a hash of the part hashes + a "-N" suffix (N = part count), e.g. "9f8e7d...-5000" → you can spot a multipart object by the "-N".
 
-### 7.8 Download flow
+### 11.8 Download flow
 
 Put a CDN in front so popular files are served from the edge; private files use a presigned GET URL (or signed cookies).
 
-### 7.9 Interview one-liner
+### 11.9 Interview one-liner
 
 "Files go to S3, and the DB keeps only the key and metadata. Clients upload directly with presigned URLs, using multipart upload for large files; S3 replicates for durability and a CDN serves downloads."
 
 ---
 
-## 8. Replication (important)
+## 12. Large file upload (Dropbox / Drive style)
 
-Replication vs sharding (section 9), in one line each:
+**Problem:** a 50 GB file → timeouts, no resume, memory issues.
+
+**Solution:** chunk the file (~5-10 MB) and upload the chunks independently (presigned URLs and multipart upload, 11.5–11.7). The DB tracks finished chunks, so a disconnect re-uploads only the missing ones.
+
+**Fixed-size chunking** (simple, most common):
+- Cut every 8 MB.
+- **Weakness:** insert 1 byte at the start → all boundaries shift → all chunks change → dedup + delta sync break.
+
+**Content-defined chunking:**
+- A rolling hash (Rabin fingerprint) slides over the bytes; where it hits a pattern, cut there (e.g. its last 22 bits are 0 → chunks average ~4 MB).
+- Boundaries follow the content, not the offset, so inserting 1 byte changes only 1 chunk → delta sync stays cheap.
+
+---
+
+## 13. Replication ⭐
+
+Replication vs sharding (section 14), in one line each:
 - **Replication** = the **same** data copied to many nodes → HA + read scaling.
 - **Sharding** = **different** data split across nodes → write scaling + storage.
 
@@ -530,22 +496,20 @@ Three models:
 | Who writes  | 1 node          | Several       | Any (quorum)      |
 | Conflicts   | None            | Yes → resolve | Yes → resolve     |
 | Consistency | Strong          | Eventual      | Tunable (W+R>N)   |
-| Examples    | Postgres, MySQL | Cosmos DB     | Cassandra, Dynamo |
+| Examples    | PostgreSQL      | Cosmos DB     | Cassandra, Dynamo |
 
 Sync vs async:
 - **Sync:** wait for the follower → no data loss, slow.
 - **Async:** confirm immediately → fast, may lose data on a crash.
 - **Semi-sync:** wait for one follower → fast + safe (recommended).
 
-### 8.1 Strong consistency vs fault tolerance: the quorum idea
+### 13.1 Strong consistency vs fault tolerance: the quorum idea
 
-**Strong consistency:** every write the client was told "success" for is already on the copies that any later read or failover will use. Nothing acknowledged can be lost or read stale.
+**Strong consistency:** once a write returns "success", every later read sees it, and it is not lost even if a server fails.
 
-**The strictest way (avoid):** wait for **all** replicas to acknowledge every write.
-- No replica can ever be behind → the strongest guarantee.
-- **Risk:** **one** dead or slow replica blocks **every** write → you lose fault tolerance; more replicas = more ways to block.
+**Waiting for all replicas (avoid):** no replica is ever behind, but **one** dead or slow replica blocks **every** write.
 
-**The fix:** wait for **enough** replicas, not all of them (a **quorum** / minimum in-sync copies). Terms to use in any interview:
+**Quorum:** wait for **enough** replicas, not all of them.
 - **N** = replication factor (copies); **W** = copies that must acknowledge a write; **R** = copies a read consults.
 - **Majority quorum** = ⌊N/2⌋ + 1 (2 of 3). **W + R > N** → every read overlaps the latest write → strong.
 - Example: N = 3, W = 2 → one node can be down and writes still succeed; every acknowledged write is on 2 machines.
@@ -557,14 +521,11 @@ If the quorum itself is lost (too many nodes down):
 Each technology has its own name for W (and R):
 
 | Technology   | The setting                                      | In generic terms                          |
-|--------------|--------------------------------------------------|-------------------------------------------|
+| ------------ | ------------------------------------------------ | ----------------------------------------- |
 | Kafka        | acks = 0 / 1 / all + min.insync.replicas         | W = 0, 1, or all in-sync copies           |
 | Cassandra    | Consistency level: ONE / QUORUM / ALL            | Sets W and R per query; QUORUM = majority |
 | PostgreSQL   | synchronous_commit + synchronous_standby_names   | ANY k (a,b) = quorum of k standbys        |
-| MySQL        | Semi-sync wait count; Group Replication          | Semi-sync W, or a majority commit         |
 | MongoDB      | Write concern w: 1 / n / "majority", j (journal) | W; "majority" is the strong choice        |
-| Aurora       | Built in                                         | W = 4 of 6 copies, R = 3 of 6             |
-| Raft / Paxos | Built in (etcd, CockroachDB, Spanner)            | Commit needs a majority of nodes          |
 | Redis        | WAIT numreplicas timeout                         | Optional W (async by default)             |
 
 - **Kafka nuance:** its quorum is the ISR (in-sync replicas), a set that shrinks and grows, not a fixed majority. `acks=all` waits for the current ISR, `min.insync.replicas` sets its minimum size, and leaders are elected from the ISR.
@@ -574,7 +535,7 @@ See also: section 6 of `Cassandra.md` (consistency levels), section 6 of `Kafka.
 
 **Interview one-liner:** "Waiting for all replicas is strongly consistent, but one failure blocks writes. Waiting for a quorum (W + R > N) keeps it strong and tolerates minority failures; if the quorum is lost, fail the write rather than risk losing it."
 
-### 8.2 Replication lag: 3 consistency problems
+### 13.2 Replication lag: 3 consistency problems
 
 Root cause: async replicas trail the leader → they serve stale data.
 
@@ -588,7 +549,7 @@ Root cause: async replicas trail the leader → they serve stale data.
    - Problem: a sharded system → a question and its answer sit on different shards, replicating at different speeds → a reader sees the answer before the question.
    - Fix: keep causally related writes on the same partition.
 
-### 8.3 Replication vs backup: a critical distinction
+### 13.3 Replication vs backup: a critical distinction
 
 |                  | Replication                                       | Backup (PITR)                                             |
 |------------------|---------------------------------------------------|-----------------------------------------------------------|
@@ -599,11 +560,9 @@ You need both. Replication alone won't save you from `DELETE FROM users;`.
 
 ---
 
-## 9. Sharding (important)
+## 14. Sharding ⭐
 
-Each subsection follows **What → Why → How → When**.
-
-### 9.1 Sharding basics
+### 14.1 Sharding basics
 
 **What:** split one dataset across several database nodes. Each node (a shard) holds **different** rows. The shard key (e.g. `userId`) decides which shard a row lives on.
 
@@ -611,20 +570,20 @@ Each subsection follows **What → Why → How → When**.
 - write capacity: every write goes to the one leader (~5K–10K writes/s, section 2). Replicas copy all writes → no help.
 - storage: the data outgrows one machine (a few TB is comfortable).
 
-**How:** every query is routed by its shard key; then each shard is replicated (section 10).
+**How:** every query is routed by its shard key; then each shard is replicated (section 15).
 
-| Strategy    | How                      | Good at             | Risk                                                                     |
-|-------------|--------------------------|---------------------|--------------------------------------------------------------------------|
-| Hash-based  | shard = hash(key) % N    | Even spread of keys | No range scans; changing N reshuffles almost every key (fixes: 9.2, 9.3) |
-| Range-based | Key ranges (A–F, G–M, …) | Range queries       | Hot shard: e.g. all new rows land in the latest range                    |
+| Strategy    | How                      | Good at             | Risk                                                                       |
+|-------------|--------------------------|---------------------|----------------------------------------------------------------------------|
+| Hash-based  | shard = hash(key) % N    | Even spread of keys | No range scans; changing N reshuffles almost every key (fixes: 14.2, 14.3) |
+| Range-based | Key ranges (A–F, G–M, …) | Range queries       | Hot shard: e.g. all new rows land in the latest range                      |
 
 **When:**
-- Only when writes or storage outgrow one leader. Read load alone → replicas + cache first (section 8).
-- Shard key = the **main** access pattern: most queries must include it, or they hit every shard (9.5).
+- Only when writes or storage outgrow one leader. Read load alone → replicas + cache first (section 13).
+- Shard key = the **main** access pattern: most queries must include it, or they hit every shard (14.7).
 - Shard only the big tables. Small ones (e.g. Users, ~250 GB) stay on one primary + replicas.
 - Alternatives first: a bigger machine, archiving old data, or a store that shards for you (DynamoDB, Cassandra).
 
-### 9.2 Consistent hashing (important)
+### 14.2 Consistent hashing ⭐
 
 **What:** keys **and** nodes are hashed onto the same ring. A key belongs to the next node clockwise.
 
@@ -644,14 +603,31 @@ Each subsection follows **What → Why → How → When**.
 ```
 
 - key1(25) → Node B(30) · key2(40) → Node C(50) · key3(95) → Node A(10, wraps around).
-- Add Node E (hash=45): only keys in (45, 50] move from C to E. A, B, D and their keys are untouched.
+
+Adding a node: Node E (hash=45) joins the ring above (hash values are shortened to 0–99 here). Each node owns the keys from the previous node's position up to its own, so E lands inside C's range and splits it:
+```
+Before:  A owns 71–10 (wraps)   B owns 11–30   C owns 31–50                  D owns 51–70
+After:   A owns 71–10 (wraps)   B owns 11–30   E owns 31–45   C owns 46–50   D owns 51–70
+```
+
+| Key  | Hash | Before | After | Moves?   |
+|------|------|--------|-------|----------|
+| key1 | 25   | B      | B     | no       |
+| key2 | 40   | C      | E     | C → E    |
+| key4 | 44   | C      | E     | C → E    |
+| key5 | 48   | C      | C     | no       |
+| key3 | 95   | A      | A     | no       |
+
+- Only the slice E took over (31–45) moves, and only from C to E: E copies those keys from C, then starts serving them. A, B and D are untouched.
+- Share of keys moved ≈ the share of the ring E takes (15 of 100 here), about 1/N when nodes are evenly spread. Five keys are too few to show that.
+- Removing a node is the reverse: its range goes to the next node clockwise (remove E → 31–45 goes back to C).
 - **Virtual nodes (vnodes):** each physical node owns many small ring segments → even load, and no node gets a huge arc.
 
 **When:**
 - Nodes join and leave often, and placement should be automatic: Cassandra, Riak, distributed caches.
-- **Risk:** a key's node changes when the nodes change → never embed the node in an ID. Need a stable number → 9.3.
+- **Risk:** a key's node changes when the nodes change → never embed the node in an ID. Need a stable number → 14.3.
 
-### 9.3 Logical shards (fixed hash slots) (important)
+### 14.3 Logical shards (fixed hash slots) ⭐
 
 **What:** hash keys into a **fixed** number of logical shards (e.g. 8192), then map logical shards to physical nodes:
 ```
@@ -661,7 +637,7 @@ node  = mapping[shard]        ← a small table; the ONLY part that changes
 
 **Why:**
 - hash % node_count reshuffles everything when nodes change. Here a key's shard never changes.
-- The shard number is **stable** → it can be written inside IDs (9.4).
+- The shard number is **stable** → it can be written inside IDs (14.4).
 - You control placement: move one hot shard to its own node on purpose.
 
 **How:** for example, start with 4 nodes, then add a fifth:
@@ -677,7 +653,7 @@ Add node 5, move shards 5000–5500 off node 3:
 
 Consistent hashing vs logical shards:
 
-|                                  | Consistent hashing (9.2)                    | Logical shards (9.3)               |
+|                                  | Consistent hashing (14.2)                   | Logical shards (14.3)              |
 |----------------------------------|---------------------------------------------|------------------------------------|
 | Key → node                       | Keys + nodes on a ring; next node clockwise | hash % fixed count → mapping table |
 | Adding a node                    | Moves the keys in its arc (~1/N)            | Moves the shards you pick (~1/N)   |
@@ -690,15 +666,15 @@ Consistent hashing vs logical shards:
 - Keep the mapping in a consistent store (ZooKeeper / etcd) and cache it in every service.
 - Same pattern: Redis Cluster (CRC16(key) % 16384 hash slots, section 3 of `Redis_Cache.md`), Kafka (fixed partitions per topic), Elasticsearch (fixed primary shards), Vitess, Couchbase (1024 vBuckets).
 
-### 9.4 Distributed ID generation (important)
+### 14.4 Distributed ID generation ⭐
 
 **What:** many servers create unique IDs at the same time, without asking one central counter. The standard answer: **Snowflake** = one 64-bit number built from time + machine + counter.
 
-**Why:** every new row (a payment, a tweet) needs an ID that no other row will **ever** have. The problems:
-- **Problem 1, one counter = one bottleneck.** The simple way is auto-increment: one database hands out 1, 2, 3 … So **every** server must ask that database for the next number → everyone waits in one queue, and if that database dies, nobody can create rows.
-- **Problem 2, many counters = duplicates.** After sharding, each shard counts on its own: shard A makes 1, 2, 3 and shard B also makes 1, 2, 3 → two different payments both get ID 1.
-- **Problem 3, a random ID doesn't say where the row lives.** A random UUID (Universally Unique Identifier) avoids duplicates, but "7d3f9a2e-…" says nothing about its shard → a callback holding only that ID must ask every shard "is this yours?".
-- **Problem 4, random IDs make inserts slower.** An index keeps IDs sorted (section 3). A random ID lands somewhere in the middle every time → the database keeps splitting and rearranging index pages. An ID that grows with time is always added at the end → cheap.
+**Why:** the simpler options each fail:
+- One auto-increment counter → a bottleneck and a single point of failure.
+- A counter per shard → duplicates (two shards both create ID 1).
+- A random UUID → no duplicates, but it says nothing about the shard, so a lookup by ID asks every shard.
+- Random IDs also slow inserts: they land mid-index and split pages, while time-ordered IDs append at the end (section 4).
 
 **Goal:** an ID that each server creates **alone** (no waiting), that never repeats, grows with time, and ideally says which shard it belongs to.
 
@@ -711,66 +687,16 @@ Consistent hashing vs logical shards:
 | 10   | Machine | 2^10 = 1024 servers                                     |
 | 12   | Counter | 2^12 = 4096 IDs per ms per machine; resets every new ms |
 
-- Each server builds IDs on its own: same ms → counter + 1; 4096 used → wait for the next ms.
+- Same ms → counter + 1; all 4096 used → wait for the next ms.
 - It never repeats: no two servers share a machine number, and one server never reuses (time, counter).
-- **Risk:** the clock jumps backwards (an NTP, Network Time Protocol, fix) → stop issuing IDs until the clock catches up.
-- **Instagram version:** put the **logical** shard (9.3) where the machine number was, 41 bits time | 13 bits shard (8192) | 10 bits counter → read the shard from the ID → go straight to that shard, no lookup.
+- **Risk:** the clock jumps backwards (an NTP, Network Time Protocol, fix) → stop issuing IDs until it catches up.
+- **Instagram version:** the **logical** shard (14.3) replaces the machine number (41 time | 13 shard | 10 counter), so the ID says which shard to go to, with no lookup.
 
-**Encode (important):** building a txId for one `POST /transfer` request, Instagram-style.
-1. userId comes from the verified JWT (Bearer token), never from the body. The API Gateway checks the token's signature + expiry and passes `X-User-Id: u_42` to the Transaction Service.
-2. userId → logical shard (pure math, no lookup): `logicalShard = hash(payerId) % 8192`, e.g. `murmur3("u_42") % 8192 = 5000`.
-   - Use a **stable** hash (murmur3 / xxhash) → the same user always lands on the same shard.
-   - Shard by the payer → all of a user's payments + idempotency keys sit on one shard → `UNIQUE(payerId, idempotencyKey)` can be enforced.
-3. Logical shard → physical node: `mapping[5000] = node 3` (the table is cached in memory in every service, 9.3).
-4. Build the txId: `txId = (now_ms − customEpoch) << 23  |  logicalShard << 10  |  seq`.
-   - `now_ms − customEpoch` = the current time in ms − your launch time in ms = how many milliseconds have passed since your system went live. E.g. launch = 1 Jan 2025 00:00 UTC = 1,735,689,600,000 ms (Unix time); 1 second after launch → 1,000.
-   - Why not plain Unix time (ms since 1970)? 41 bits only last ~69 years from the **start** point. Counting from 1970 would already have used ~55 of them; counting from launch gives the full ~69 years.
-   - `<< 23` moves the time above the shard + seq bits (13 + 10); `<< 10` moves the shard above the seq bits. `|` (OR) glues the three fields together, because they never overlap.
-   - Where does seq come from? It must be unique per (ms, shard). If each service instance kept its own counter, two instances could build the same txId. Instagram's answer: generate the ID **inside** the shard's Postgres (time + shard + `nextval(sequence) % 1024`) → the shard's DB is the only generator for that shard → no clash.
-5. `INSERT` the row on node 3 (`txId DEFAULT next_tx_id(5000)`), `ON CONFLICT (payerId, idempotencyKey) DO NOTHING`.
+**Bit sizes ⭐:** the total is fixed at 64 bits, but the split is **your** choice.
+- 64 bits fits a BIGINT / long, is half the size of a UUID (smaller, faster indexes) and sorts by time.
+- This is a Snowflake ID, **not** a UUID (a standard 128-bit format, RFC 9562).
 
-Worked example:
-```
-userId u_42 → hash % 8192 = 5000 → mapping → node 3
-time since epoch = 1,000,000,000,000 ms, seq = 7
-txId = 1,000,000,000,000 << 23 | 5000 << 10 | 7 = 8388608000005120007
-```
-
-**Decode (important):** getting the shard back from a txId (shift, then mask).
-
-**Why:** later calls hold **only** the txId (a status poll, the NPCI callback with no JWT, status workers) → there is no userId to hash.
-
-The txId in bits (time shortened to TTT…):
-```
-[ TTT…T (41 bits) ][ 1001110001000 (13 bits) ][ 0000000111 (10 bits) ]
-      timestamp          shard = 5000               seq = 7
-```
-
-Step 1, `txId >> 10` (shift right by 10): the lowest 10 bits (seq) fall off the end. Everything slides down 10, so the shard is now the lowest 13 bits:
-```
-[ TTT…T ][ 1001110001000 ]
-```
-
-Step 2, `& 8191` (mask): 8191 = 2^13 − 1 = thirteen 1s (1111111111111). AND keeps a bit only where the mask has a 1 → it keeps the lowest 13 bits and sets every timestamp bit to 0:
-```
-  [ TTT…T ][ 1001110001000 ]
-& [ 000…0 ][ 1111111111111 ]
-= [ 000…0 ][ 1001110001000 ]  = 5000
-```
-
-The same idea for the other two fields:
-- `txId & 1023` → 1023 = 2^10 − 1 (ten 1s) → keeps only the lowest 10 bits → seq = 7.
-- `txId >> 23` → drops seq + shard (10 + 13 bits) → only the timestamp is left.
-
-Then: `shard = (txId >> 10) & 8191` → 5000 → `mapping[5000]` → node 3.
-
-**Rule:** to read a field, shift right by the number of bits **below** it, then AND with (2^(field width) − 1).
-
-**Bit sizes (important):** the total is fixed at 64 bits, but the split is **your** choice.
-- 64 bits → fits a BIGINT / long, half the size of a 128-bit UUID → smaller, faster indexes, and it sorts by time. Many layouts keep the top bit 0, so the ID stays positive in signed types (63 usable bits).
-- This is a Snowflake ID, **not** a UUID. A UUID is a standard 128-bit format (RFC 9562) with a fixed layout.
-
-There is no industry-fixed split; each company picked its own:
+Each company picked its own split:
 
 | System            | Layout (bits)                                   |
 |-------------------|-------------------------------------------------|
@@ -778,8 +704,7 @@ There is no industry-fixed split; each company picked its own:
 | Instagram         | 41 ms + 13 logical shard + 10 sequence          |
 | Discord           | 42 ms + 5 worker + 5 process + 12 sequence      |
 | Sonyflake         | 39 time (10 ms units) + 8 sequence + 16 machine |
-
-How to size each field: every width sets one limit, and the widths must add up to 64 (or 63):
+Every width sets one limit, and the widths must add up to 64 (or 63):
 
 | Field           | Limit it sets         | Formula | Instagram widths      |
 |-----------------|-----------------------|---------|-----------------------|
@@ -788,10 +713,8 @@ How to size each field: every width sets one limit, and the widths must add up t
 | Sequence        | IDs per ms per shard  | 2^q     | 10 bits = 1024 per ms |
 
 - More bits in one field = fewer in another (e.g. more shards, but fewer IDs per ms).
-- **Sanity check (Payments):** ~20K writes/s at peak ≈ 20 per ms for the **whole** system; 10 seq bits = 1024 per ms on **each** shard → huge headroom. Bits could move from seq to shard if more shards were ever needed.
-- **Risk:** once chosen, the layout + custom epoch are **fixed forever**: every service decodes with the same shifts / masks, so changing them makes old txIds decode to the wrong shard. The epoch is usually your launch date (~69 years from it).
-
-**Interview one-liner:** "64 bits, so it fits a BIGINT and sorts by time. The time / shard / sequence split is a design choice sized from lifespan, shard count and peak IDs per ms; once chosen, it never changes."
+- **Sanity check (Payments):** ~20K writes/s at peak ≈ 20 per ms for the whole system, against 1024 per ms on **each** shard.
+- **Risk:** the layout and custom epoch are **fixed forever**: changing them makes old IDs decode to the wrong shard.
 
 **When:**
 - One database → auto-increment is fine.
@@ -801,19 +724,51 @@ How to size each field: every width sets one limit, and the widths must add up t
 
 See also: `Designs/Payments` (the txId embeds the logical shard of hash(payerId) → the NPCI callback routes by txId alone).
 
-### 9.5 Sharding cons and fixes
+### 14.5 Encode: building a txId with the shard inside ⭐
+
+Building a txId for a payment, Instagram-style:
+1. Take the payer's userId (`payerId`) from the verified JWT, never from the request body.
+2. `logicalShard = hash(payerId) % 8192`, with a **stable** hash (murmur3 / xxhash).
+   - Sharding by payer keeps a user's payments and idempotency keys together, so `UNIQUE(payerId, idempotencyKey)` works.
+3. `node = mapping[logicalShard]` (14.3).
+4. `txId = (now_ms − customEpoch) << 23 | logicalShard << 10 | seq`
+   - `<<` shifts each field above the ones below it (23 = 13 shard bits + 10 seq bits), and `|` joins them.
+   - customEpoch = your launch time, so the 41 bits give the full ~69 years (counting from 1970 would waste ~55 of those years).
+   - seq must be unique per (ms, shard), and per-instance counters would clash, so generate the ID **inside** the shard's PostgreSQL (`nextval(sequence) % 1024`).
+5. `INSERT` on that node with `ON CONFLICT (payerId, idempotencyKey) DO NOTHING`.
+
+Worked example:
+```
+userId u_42 → hash % 8192 = 5000 → mapping → node 3
+time since epoch = 1,000,000,000,000 ms, seq = 7
+txId = 1,000,000,000,000 << 23 | 5000 << 10 | 7 = 8388608000005120007
+```
+
+### 14.6 Decode: finding the shard from a txId ⭐
+
+Later calls hold **only** the txId (a status poll, the NPCI callback with no JWT), so the shard must come from the ID.
+
+**Rule:** to read a field, shift right by the number of bits **below** it, then AND with (2^(field width) − 1), which keeps only that field's bits.
+```
+shard = (txId >> 10) & 8191   → 5000 → mapping[5000] → node 3
+                                (8191 = 2^13 − 1, the 13 shard bits)
+seq   = txId & 1023           → 7
+time  = txId >> 23
+```
+
+### 14.7 Sharding cons and fixes
 
 1. **Hot shard:** a low-cardinality key (country) or a celebrity user. **Fix:** a high-cardinality key; write-sharding (suffix "user:123#1", "#2"); split the shard.
 2. **Cross-shard queries:** the query has no shard key → it hits every shard (scatter-gather). **Fix:** shard key = the main access pattern; pre-aggregate; a global index.
-3. **Cross-shard transactions:** one transaction spans shards → no single-node ACID. **Fix:** 2PC (strong, blocking, section 11) or Saga (compensating steps, eventual).
-4. **Resharding:** hash % N changes when N changes → a huge data shuffle. **Fix:** consistent hashing (9.2) or logical shards (9.3); move shard by shard, live.
+3. **Cross-shard transactions:** one transaction spans shards → no single-node ACID. **Fix:** 2PC (strong, blocking, section 16) or Saga (compensating steps, eventual).
+4. **Resharding:** hash % N changes when N changes → a huge data shuffle. **Fix:** consistent hashing (14.2) or logical shards (14.3); move shard by shard, live.
 5. **Operational complexity:** routing, the shard map, more moving parts. **Fix:** managed stores (DynamoDB auto-partitions) or a sharding proxy (Vitess).
 
-**Interview one-liner (section 9):** "Shard only when writes or storage outgrow one leader. Hash the shard key into a fixed number of logical shards, map them to nodes with a table, and embed the logical shard in Snowflake-style IDs, so any ID routes to its shard."
+**Interview one-liner (section 14):** "Shard only when writes or storage outgrow one leader. Hash the shard key into a fixed number of logical shards, map them to nodes with a table, and embed the logical shard in Snowflake-style IDs, so any ID routes to its shard."
 
 ---
 
-## 10. Combining replication + sharding
+## 15. Combining replication + sharding
 
 Real systems shard first, then replicate each shard across Availability Zones (AZs):
 ```
@@ -824,40 +779,34 @@ Shard 2 = Leader + 2 Followers (across AZs)
 
 **Gives:** write scale (shards) + read scale (replicas + cache) + HA + storage.
 
+When to add which (rough thresholds):
+
+| Signal                            | Do                             |
+|-----------------------------------|--------------------------------|
+| Reads > ~10k/sec (past the cache) | Add replicas                   |
+| Writes > ~5k/sec                  | Shard                          |
+| Data > ~2 TB                      | Shard                          |
+| HA / durability needed            | Replicate (regardless of load) |
+
+- Reads have no fsync, so they scale with cache + replicas instead of sharding → a higher threshold.
+- SQL reads on one node: HDD ~100–500/sec, SSD ~10k–50k/sec.
+
 **Interview one-liner:** "Shard by hashing the key; replicate each shard with a leader + 2 followers across AZs. Reads hit the cache, then followers; writes go to the shard leader with semi-sync."
 
 ---
 
-## 11. Two-phase commit (2PC)
+## 16. Two-phase commit (2PC)
 
 **What:** a protocol for atomicity across multiple DBs: all commit or all abort.
 
 Two phases:
-- **Prepare:** the coordinator asks → participants execute, write the WAL, vote yes / no.
-- **Commit / abort:** all yes → commit. Any no → abort.
-
-2PC flow:
 ```
-      COORDINATOR              DB1                  DB2
-           │                    │                    │
-           │─── PREPARE ───────▶│                    │
-           │─── PREPARE ────────────────────────────▶│
-           │                    │                    │
-           │                Execute & Lock       Execute & Lock
-           │                Write to WAL         Write to WAL
-           │                    │                    │
-           │◀─── YES ───────────│                    │
-           │◀─── YES ────────────────────────────────│
-           │                    │                    │
-        (All YES)               │                    │
-           │                    │                    │
-           │─── COMMIT ────────▶│                    │
-           │─── COMMIT ─────────────────────────────▶│
-           │                    │                    │
-           │                 Commit              Commit
-           │◀─── ACK ───────────│                    │
-           │◀─── ACK ────────────────────────────────│
-         DONE                 DONE                 DONE
+Phase 1, prepare:
+  1. The coordinator asks every DB to PREPARE
+  2. Each DB executes, locks, writes its WAL, votes YES / NO
+Phase 2, commit or abort:
+  3. All YES → COMMIT; any NO → ABORT
+  4. Each DB applies the decision and sends ACK
 ```
 
 **Blocking problem (2PC's weakness):** the coordinator crashes after PREPARE → participants are stuck holding locks, waiting forever. They can't decide alone (they don't know if the other participant voted yes or no).
@@ -872,7 +821,7 @@ Two phases:
 
 ---
 
-## 12. CDC (change data capture) (important)
+## 17. CDC (change data capture) ⭐
 
 **What:** capture every insert / update / delete and stream it to other systems in real time.
 
@@ -905,77 +854,42 @@ Tools: Debezium (WAL → Kafka), AWS DMS (Database Migration Service), DynamoDB 
 
 ---
 
-## 13. Search at scale (Elasticsearch + CQRS): see `ElasticSearch.md`
+## 18. Search at scale (Elasticsearch + CQRS): see `ElasticSearch.md`
 
-This section now lives in its own file for quick revision, `ElasticSearch.md`: what Elasticsearch is, the inverted index, analysis, text vs keyword, relevance, a sample query, SDE2 topics, CQRS.
+Covered in `ElasticSearch.md`, from the inverted index to CQRS.
 
 ---
 
-## 14. Trace a request (ties sections 2, 8, 12, 13 together)
+## 19. Trace a request (ties sections 2, 13, 17, 18 together)
 
 Example: a user updates their profile photo on a social app.
-1. The client sends `UPDATE users SET photo_url=... WHERE id=42` to the app server.
-2. **Write path (sections 1–2, ACID + WAL):** Postgres writes the change to the WAL → fsync (durability) → COMMIT OK → the app gets 200. (Atomicity / isolation are handled via locks / MVCC during the transaction.)
-3. **Replication (section 8):** the WAL is streamed (async / semi-sync) to read replicas. Replicas apply the change, but there's a lag window. This is why "read-your-own-writes" is a real bug: if step 6 hits a lagging replica, the user sees their old photo right after uploading.
-4. **CDC (section 12):** Debezium tails the same WAL → emits a CDC event, `{ "op":"u", "before":{photo_url:"old.jpg"}, "after":{photo_url:"new.jpg"} }` → publishes it to a Kafka topic.
-5. **Downstream consumers** (section 13 → `ElasticSearch.md`, CQRS) read from Kafka in parallel:
-   - **Cache invalidation:** a consumer deletes / updates the Redis key for user:42, so the next read isn't stale.
-   - **Search index sync:** another consumer updates the user's document in Elasticsearch (if profile photos are searchable / indexed).
-   - **Audit log:** another consumer appends the change to an audit trail table.
-6. **Read path:** the next profile view hits Redis (fast) → a miss falls to a replica (section 8) → a miss falls to the primary. Search queries hit Elasticsearch, never the primary Postgres (section 13 → `ElasticSearch.md`).
+1. The client calls the app server, which runs `UPDATE users SET photo_url=... WHERE id=42`.
+2. **Write path (sections 1–2, ACID + WAL):** Postgres writes the WAL → fsync → COMMIT OK → the app returns 200.
+3. **Replication (section 13):** the WAL is streamed to read replicas. During the lag, a read can show the old photo (read-your-own-writes).
+4. **CDC (section 17):** Debezium tails the same WAL → publishes a before / after event to Kafka.
+5. **Downstream consumers** (section 18 → `ElasticSearch.md`, CQRS) read from Kafka in parallel:
+   - **Cache invalidation:** delete the Redis key for user:42.
+   - **Search index sync:** update the user's document in Elasticsearch.
+   - **Audit log:** append the change to an audit table.
+6. **Read path:** Redis → on a miss, a replica (section 13) → then the primary. Search queries hit Elasticsearch, never the primary.
 
-**Why this matters:** one WAL write (step 2) fans out through replication (step 3) and CDC (step 4) independently. They're two separate consumers of the same log, serving two different goals (HA / read scale vs event-driven sync). This is why the WAL is called the single source of truth for everything downstream.
-
----
-
-## 15. Large file upload (Dropbox / Drive style)
-
-**Problem:** a 50 GB file → timeouts, no resume, memory issues.
-
-**Solution:** chunk the file (~5-10 MB) and upload the chunks independently.
-- S3 mechanics (multipart upload, presigned URLs, ETags): see 7.5–7.7.
-- **Resume:** the DB tracks which chunks completed. On a disconnect, upload only the missing chunks.
-
-Chunking, fixed-size vs content-defined:
-
-**Fixed-size** (simple, most common):
-- Cut every 8 MB: `chunk = file.slice(offset, offset + 8MB)`. 50 GB @ 8 MB = ~6,400 chunks.
-- **Weakness:** insert 1 byte at the start → all boundaries shift → all chunks change → dedup + delta sync break (re-upload everything).
-
-**Content-defined chunking** (Dropbox / rsync, the clever approach):
-- Use a rolling hash (Rabin fingerprint) sliding over the bytes. When the hash hits a pattern (e.g. the last 13 bits = 0) → declare a boundary.
-- Boundaries follow the content, not the offset → variable-size chunks (~avg 4 MB).
-
-Why it's clever:
-```
-Fixed-size:    insert 1 byte → all chunks change
-Content-def:   insert 1 byte → only 1 chunk changes (boundaries re-align)
-```
-
-- This is what makes delta sync efficient (a tiny edit = a tiny upload).
-
-Full flow:
-```
-client chunks the file → server initiates multipart + returns presigned URLs → client uploads chunks to S3 in parallel
-→ DB tracks chunk status → on disconnect, resume only the missing chunks → complete → S3 assembles the file
-```
+**Why this matters:** one WAL write feeds two independent consumers: replication (HA, read scale) and CDC (sync to other systems).
 
 ---
 
-## 16. Geohash: storing and searching location data in a B-tree
+## 20. Geohash: storing and searching location data in a B-tree
 
 **Problem:** lat / lng is 2D. A normal B-tree index only sorts **one** dimension. Indexing lat alone or lng alone can't answer "find nearby points": two points close in real space can be far apart numerically (and lng wraps at ±180°).
 
 **Geohash's trick:** squash 2D (lat, lng) into **one** sortable string, so that "close in string prefix" ≈ "close in real space". Once it's a string, it can live in an ordinary B-tree index: no special geospatial index is needed.
 
-### 16.1 How a geohash is calculated
+### 20.1 How a geohash is calculated
 
-Step 1, binary search each dimension independently. For the lng range (-180, 180): is the point in the left or the right half? → 1 bit. Repeat on the surviving half → the next bit. Do the same, independently, for the lat range (-90, 90). Example (lng = 5.6):
+Step 1, binary search each dimension on its own (lng -180..180, lat -90..90): right half → bit 1, left half → bit 0, repeat on that half. For lng = 5.6:
 ```
 (-180,180) → right half → bit 1 → range now (0,180)
 (0,180)    → left half  → bit 0 → range now (0,90)
 (0,90)     → left half  → bit 0 → range now (0,45)
-... keep bisecting, one bit per step.
 ```
 
 Step 2, interleave the bits (lng bit, lat bit, lng bit, lat bit, ...):
@@ -995,12 +909,12 @@ Precision (roughly, at the equator): 1 char ≈ 5,000 km | 3 chars ≈ 156 km | 
 - **Why prefix ≈ proximity:** every bit halves the bounding box, so two geohashes sharing a long prefix are both guaranteed to be inside the same small box.
 - **Boundary caveat:** two points can be meters apart but land in different cells if they straddle a grid line. Fix: also check the 8 neighboring cells.
 
-### 16.2 How existing B-trees store and search geohashes
+### 20.2 How existing B-trees store and search geohashes
 
-Because a geohash is just a **string**, it needs no special index type: a normal B-tree (the same one behind every SQL index, section 3) already sorts strings lexicographically, and lexicographic order on a geohash = spatial locality.
+A B-tree sorts strings, and sort order on a geohash = spatial locality, so:
 1. Store the geohash as an indexed column (or as a sort key in DynamoDB).
-2. "Find nearby" becomes a **prefix range scan** on that B-tree: identical to how a B-tree already supports range queries (section 3: the leaf nodes are linked).
-3. To avoid the boundary problem, compute the geohash of the query point **and** its 8 neighbor cells, run the prefix scan for all 9, then filter the results by real (Haversine) distance. This is exactly what Redis GEORADIUS does internally (a sorted set, score = a 52-bit interleaved geohash).
+2. "Find nearby" is a **prefix range scan** (section 4: the leaf nodes are linked).
+3. For the boundary problem, scan the point's cell **and** its 8 neighbours, then filter by real (Haversine) distance. Redis GEORADIUS does this (sorted set, score = 52-bit geohash).
 
 The SQL for steps 1 and 2:
 ```sql
@@ -1010,130 +924,11 @@ CREATE INDEX idx_geohash ON places(geohash);   -- plain B-tree index
 -- all points inside the same ~5km cell as geohash "9q8yy"
 SELECT * FROM places WHERE geohash LIKE '9q8yy%';
 -- equivalent range form (what the B-tree actually walks):
-SELECT * FROM places WHERE geohash BETWEEN '9q8yy' AND '9q8yz';
+SELECT * FROM places WHERE geohash >= '9q8yy' AND geohash < '9q8yz';
 ```
 
 **Interview one-liner:** "Geohash turns a 2D problem into a 1D string-prefix problem, so any database's existing B-tree index can index location data: no new data structure required."
 
-**Quadtree, a 2-line contrast:** instead of a fixed-precision string, a quadtree recursively splits space into 4 quadrants only where point density demands it. It is better for uneven data (dense cities vs empty rural areas) and for k-nearest-neighbor / radius queries, but it needs its own tree structure rather than reusing a B-tree.
+**Quadtree:** splits space into 4 quadrants only where points are dense. Better for uneven data and nearest-neighbour queries, but it needs its own tree instead of a B-tree.
 
 See also: the full geohash + quadtree + PostGIS + Redis GEO deep dive in `Designs/Uber/Uber-notes.txt`.
-
----
-
-## 17. SQL query execution order (write vs run order)
-
-You **write** a query top to bottom (SELECT first), but the database **runs** it in a **different** order. Every "why can't I do X here" SQL question traces back to this.
-
-Written order vs actual execution order:
-```
-Written order:                    Actual execution order:
-  SELECT ...                        1. FROM         → get the base table(s)
-  FROM ...                          2. JOIN         → combine tables into one row set
-  JOIN ... ON ...                   3. WHERE        → filter individual ROWS
-  WHERE ...                                            (before any grouping)
-  GROUP BY ...                      4. GROUP BY     → collapse rows into groups
-  HAVING ...                        5. HAVING       → filter GROUPS (after aggregation)
-  ORDER BY ...                      6. SELECT       → pick/compute output columns,
-  LIMIT ...                                            apply aliases
-                                    7. ORDER BY     → sort the final result
-                                    8. LIMIT        → cut down to N rows
-```
-
-**Interview one-liner:** "You write SELECT → FROM → … → ORDER BY → LIMIT, but the DB executes FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT."
-
----
-
-## 18. NOT IN clause (and the NULL trap)
-
-**What:** filters rows whose value does **not** match **any** value in a list (or subquery).
-
-`IN` vs `NOT IN`, then two examples:
-```sql
-WHERE dept_id IN (10,20,30)      -- matches ANY value in the list
-WHERE dept_id NOT IN (10,20,30)  -- matches NONE of the values
-
--- employees who are NOT anyone's manager (0 direct reports)
-SELECT first_name FROM employees
-WHERE employee_id NOT IN (
-    SELECT manager_id FROM employees WHERE manager_id IS NOT NULL
-);
-
--- customers who visited but made NO transaction (classic pattern)
-SELECT customer_id, COUNT(visit_id) AS count_no_trans
-FROM Visits
-WHERE visit_id NOT IN (
-    SELECT visit_id FROM Transactions WHERE visit_id IS NOT NULL
-)
-GROUP BY customer_id;
-```
-
-**Trap:** `NOT IN` + a NULL in the subquery = **silently 0 rows**. If the subquery can return even **one** NULL, `NOT IN` returns **zero** rows for the whole query: no error, just wrong (empty) results.
-```sql
-WHERE employee_id NOT IN (SELECT manager_id FROM employees)  -- DANGEROUS
--- → if any manager_id is NULL, this returns NOTHING at all.
-```
-
-**Why:** SQL uses three-valued logic (TRUE / FALSE / UNKNOWN). Comparing anything to NULL gives UNKNOWN, not TRUE / FALSE. `NOT IN` must be **sure** the value doesn't equal **any** item in the list; it can't be sure about the NULL entries, so the whole condition becomes UNKNOWN → treated as not matching → the row is excluded (for **all** rows).
-
-Fix 1, filter NULLs out of the subquery:
-```sql
-WHERE employee_id NOT IN (SELECT manager_id FROM employees WHERE manager_id IS NOT NULL)
-```
-
-Fix 2 (preferred), use `NOT EXISTS` instead (immune to the NULL trap):
-```sql
-SELECT first_name FROM employees e1
-WHERE NOT EXISTS (
-    SELECT 1 FROM employees e2 WHERE e2.manager_id = e1.employee_id
-);
-```
-
----
-
-## 19. Aggregate methods (SQL)
-
-### 19.1 SUM()
-
-**What:** adds up all numeric values in a column across a set of rows → **one** total:
-```sql
-SELECT SUM(salary) FROM employees;   -- grand total across all rows
-```
-
-Without vs with GROUP BY (the key distinction):
-- Without GROUP BY → SUM() gives **one** grand total across the **whole** table.
-- With GROUP BY → SUM() gives **one total per group**:
-```sql
-SELECT department_id, SUM(salary) AS total_salary
-FROM employees
-GROUP BY department_id;
--- → one total_salary row PER department_id, not one total for everyone.
-```
-
-With WHERE (filter rows **before** summing):
-```sql
-SELECT SUM(salary) FROM employees WHERE department_id = 10;
-```
-
-- WHERE runs before aggregation (execution order, section 17) → only matching rows are included in the total.
-
-With HAVING (filter **groups** by their total, **after** aggregation):
-```sql
-SELECT department_id, SUM(salary) AS total_salary
-FROM employees
-GROUP BY department_id
-HAVING SUM(salary) > 150000;
-```
-
-- Keeps only the departments whose **total** exceeds 150000.
-
-**NULL handling:** SUM() ignores NULLs (it does **not** treat them as 0). If **all** rows in a group are NULL → SUM() returns NULL, not 0.
-
-Quick reference:
-```
-SUM(col)              → total across all rows (or the filtered set)
-GROUP BY + SUM(col)   → total per group
-WHERE + SUM(col)      → filter rows BEFORE summing
-HAVING SUM(col) > x   → filter GROUPS by their total (after aggregation)
-NULLs                 → ignored (not 0); all-NULL group → NULL
-```
