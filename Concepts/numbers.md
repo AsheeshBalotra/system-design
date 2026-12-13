@@ -21,6 +21,7 @@ Back-of-envelope math for system design. Memorize orders of magnitude, not exact
 8. Latency numbers (important)
 9. Decision rules: load → architecture (important)
 10. Worked example (bit.ly style)
+11. Throughput, latency, bandwidth and Little's Law
 
 ---
 
@@ -206,3 +207,33 @@ Given: 100M writes/day, 100:1 read:write, 500 B/record, 5-year retention.
 | Instances   | 200k ÷ ~8k ≈ 25 + headroom                  | behind an Application Load Balancer + autoscale |
 | DB          | 1k writes/s → 1 primary OK (shard for peak) | reads → cache + replicas                        |
 | Code length | 62^7 ≈ 3.5T > 182B total URLs               | 7-char base62 code                              |
+
+---
+
+## 11. Throughput, latency, bandwidth and Little's Law
+
+Three measures of a system that are easy to mix up, and the law that ties them together.
+
+**Throughput:** work actually done per second: requests/sec, writes/sec, messages/sec. **Capacity** is the maximum throughput a server or system can reach. A server with a capacity of 3,000 req/sec running at 60% has a throughput of 1,800 req/sec.
+
+**Latency:** the time for one request as the caller sees it, from sending to getting the answer: network, waiting in queues, and processing. Under load it grows even when the code is just as fast, because requests wait in line (the knee in section 7). Quote p99 (section 8).
+
+**Bandwidth:** the maximum **data** per second a link or device can move, such as a 10 Gbit/sec network or a 125 MB/sec disk volume. Throughput counts requests, bandwidth counts bytes, and anything that moves data has a bandwidth:
+- **Network:** an instance's network speed, and data leaving the cloud. Estimate it as QPS x response size (section 6, step 4).
+- **Disk:** a database's storage volume has a MB/sec limit, and a limit on disk operations per second, which is its own throughput limit.
+- A query that scans large tables can run out of disk bandwidth long before CPU.
+
+Low throughput can still need high bandwidth:
+```
+1,000 req/sec x 1 MB per response = 1 GB/sec = 8 Gbit/sec      -> limited by bandwidth, not by requests
+```
+
+**Little's Law:** requests in flight = throughput x latency. It is how latency turns into the threads, connections or copies a system must hold at once:
+```
+3,000 req/sec x 0.1 s   = 300 requests in flight            -> threads or connections needed
+200 events/sec x 0.5 s  = 100 Lambda copies running          (section 6.2 of AWS_Basics.md)
+same throughput, latency doubles -> twice as many in flight  -> how a slow database exhausts a connection pool
+```
+
+- Rearranged, it gives capacity: a server that can hold 200 requests at once, at 0.1 s each, handles at most 200 / 0.1 = 2,000 req/sec.
+- **Rule:** when latency rises, work in flight rises with it, and connection pools and Lambda concurrency are where it breaks first.

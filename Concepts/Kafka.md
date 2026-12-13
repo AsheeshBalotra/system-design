@@ -11,7 +11,7 @@
 - **SNS:** Simple Notification Service
 - **SQS:** Simple Queue Service
 
-Kafka: a retained, partitioned, append-only log. Related: `Amazon_SQS.md` (managed queues), `databases.md` (replication and quorums, section 8).
+Kafka: a retained, partitioned, append-only log. Related: `AWS_SQS.md` (managed queues), `databases.md` (replication and quorums, section 8).
 
 ## Contents
 
@@ -693,7 +693,7 @@ Queue and pub/sub are **patterns**; these products implement them.
 - Consumers **pull**; each message goes to **one** consumer; a received message is hidden for a **visibility timeout** and must be **deleted** (the ack), or it reappears.
 - Retries + a **dead-letter queue** built in. Retention up to 14 days, **no** replay. Fully managed: nothing to size.
 - Standard = nearly unlimited throughput, at-least-once, best-effort order. FIFO = strict order per message group, 5-min dedup.
-- See also: `Amazon_SQS.md` (the full SQS notes).
+- See also: `AWS_SQS.md` (the full SQS notes).
 
 **Amazon SNS (Simple Notification Service):** managed **pub/sub** fan-out.
 - One message published to a **topic** is **pushed** as a copy to every **subscriber**: SQS queues, Lambda, HTTP endpoints, email, SMS, mobile push (FCM / APNs: Firebase Cloud Messaging / Apple Push Notification service).

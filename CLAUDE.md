@@ -20,7 +20,7 @@ My HLD (system design) notes for SDE 2 interviews. This file gives every new ses
 | File                  | Covers                                                                                                       |
 |-----------------------|--------------------------------------------------------------------------------------------------------------|
 | `HLD-Category.md`     | the 10 problem categories, the techniques for each, and which design folder covers each                      |
-| `numbers.md`          | capacity estimation, latency numbers, per-resource capacity, base62                                          |
+| `numbers.md`          | capacity estimation, latency numbers, per-resource capacity, base62, throughput / bandwidth / Little's Law   |
 | `networking.md`       | approach, HTTP, REST / GraphQL / gRPC, CDN (section 9), SSE / WebSocket / WebRTC, load balancer, API gateway |
 | `databases.md`        | ACID, WAL, indexes, SQL vs NoSQL, DynamoDB, S3, replication, sharding, IDs, 2PC, CDC, geohash, SQL querying  |
 | `Cassandra.md`        | wide-column stores: partition / sort keys, replication, consistency, Cassandra vs DynamoDB                   |
@@ -29,8 +29,11 @@ My HLD (system design) notes for SDE 2 interviews. This file gives every new ses
 | `Amazon_SQS.md`       | SQS lifecycle, visibility timeout, Standard vs FIFO, DLQ, idempotency (SNS still to be added)                |
 | `ElasticSearch.md`    | inverted index, analysis, relevance, keeping search in sync, CQRS                                            |
 | `TLS_JWT_Security.md` | crypto definitions, TLS handshake, login flow, JWT, refresh tokens                                           |
+| `AWS_Basics.md`       | AZs, ECS, ALB, Lambda, API Gateway, RDS / DynamoDB, SNS / EventBridge / Kinesis, idempotency, VPC / IAM      |
 
 `Designs/<System>/`: one folder per practised design, with a requirements file, notes, and an Excalidraw diagram plus its exported PNG. `README.md` lists every design with its main focus.
+
+`AWS-local.md`: roadmap for learning the AWS stack on localhost with Floci, through one order-processing project (code lives in its own repo).
 
 ## Rules for editing my notes
 
