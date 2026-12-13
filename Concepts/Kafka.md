@@ -1,5 +1,38 @@
 # Kafka Notes (System Design interviews)
 
+## Table of contents
+
+- [Cheat sheet](#cheat-sheet)
+- [General definitions: idempotency vs deduplication](#general-definitions-idempotency-vs-deduplication)
+- [1. What Kafka is and why it exists](#1-what-kafka-is-and-why-it-exists)
+- [2. Topics, partitions and offsets (the data model)](#2-topics-partitions-and-offsets-the-data-model)
+- [3. Producers](#3-producers)
+- [4. Consumers and consumer groups](#4-consumers-and-consumer-groups)
+	- [4.1 Rebalancing: how it works, its types, and why progress is not lost](#41-rebalancing-how-it-works-its-types-and-why-progress-is-not-lost)
+- [5. Brokers, replication and leader failover](#5-brokers-replication-and-leader-failover)
+- [6. Durability: acks, ISR and min.insync.replicas ⭐](#6-durability-acks-isr-and-mininsyncreplicas-)
+	- [6.1 When the producer gets its ack](#61-when-the-producer-gets-its-ack)
+	- [6.2 Why acks=all + ISR election prevents loss](#62-why-acksall--isr-election-prevents-loss)
+	- [6.3 The standard production setting, and how to choose](#63-the-standard-production-setting-and-how-to-choose)
+- [7. Commits and delivery guarantees ⭐](#7-commits-and-delivery-guarantees-)
+- [8. Idempotency: idempotent producer and idempotent consumer ⭐](#8-idempotency-idempotent-producer-and-idempotent-consumer-)
+	- [8.1 Idempotent producer ⭐](#81-idempotent-producer-)
+	- [8.2 Idempotent consumer ⭐](#82-idempotent-consumer-)
+- [9. Ordering rules](#9-ordering-rules)
+- [10. Retention and log compaction](#10-retention-and-log-compaction)
+- [11. Common failure modes](#11-common-failure-modes)
+- [12. Mistakes card: from practice tests, re-read before interviews ⭐](#12-mistakes-card-from-practice-tests-re-read-before-interviews-)
+- [13. Applying Kafka: reasoning frameworks](#13-applying-kafka-reasoning-frameworks)
+	- [13.1 Designing a topic: six questions, in order](#131-designing-a-topic-six-questions-in-order)
+	- [13.2 Choosing a delivery guarantee](#132-choosing-a-delivery-guarantee)
+	- [13.3 Kafka vs SQS](#133-kafka-vs-sqs)
+	- [13.4 Diagnosing a problem](#134-diagnosing-a-problem)
+	- [13.5 Practice scenarios](#135-practice-scenarios)
+- [14. Comparison with other services: SQS, SNS, Kafka](#14-comparison-with-other-services-sqs-sns-kafka)
+- [15. Related notes](#15-related-notes)
+
+---
+
 **Abbreviations**
 - **DLQ:** dead-letter queue
 - **DLT:** dead-letter topic
@@ -11,36 +44,7 @@
 - **SNS:** Simple Notification Service
 - **SQS:** Simple Queue Service
 
-Kafka: a retained, partitioned, append-only log. Related: `AWS_SQS.md` (managed queues), `databases.md` (replication and quorums, section 8).
-
-## Contents
-
-1. What Kafka is and why it exists
-2. Topics, partitions and offsets (the data model)
-3. Producers
-4. Consumers and consumer groups
-   - 4.1 Rebalancing: how it works, its types, and why progress is not lost
-5. Brokers, replication and leader failover
-6. Durability: acks, ISR and min.insync.replicas (important)
-   - 6.1 When the producer gets its ack
-   - 6.2 Why acks=all + ISR election prevents loss
-   - 6.3 The standard production setting, and how to choose
-7. Commits and delivery guarantees (important)
-8. Idempotency: idempotent producer and idempotent consumer (important)
-   - 8.1 Idempotent producer (important)
-   - 8.2 Idempotent consumer (important)
-9. Ordering rules
-10. Retention and log compaction
-11. Common failure modes
-12. Mistakes card (important)
-13. Applying Kafka: reasoning frameworks
-    - 13.1 Designing a topic
-    - 13.2 Choosing a delivery guarantee
-    - 13.3 Kafka vs SQS
-    - 13.4 Diagnosing a problem
-    - 13.5 Practice scenarios
-14. Comparison with other services: SQS, SNS, Kafka
-15. FAQs: quick recall
+---
 
 ## Cheat sheet
 
@@ -95,6 +99,8 @@ Kafka vs SQS / SNS (section 14):
 
 Top mistakes to avoid (section 12):
 - Ordering is per partition only · partitions ≠ fault tolerance (replication is) · the **producer** picks the partition · a rebalance loses no data · at-most-once never duplicates · acks=all = all **in-sync** replicas · exactly-once stops at Kafka's edge.
+
+---
 
 ## General definitions: idempotency vs deduplication
 
@@ -267,8 +273,6 @@ Types of rebalancing:
 
 **Reduce it:** cooperative rebalancing; static membership; tune `session.timeout.ms` / `max.poll.interval.ms` / `heartbeat.interval.ms`; commit offsets before partitions are revoked; shut down gracefully; keep per-poll processing short.
 
-**Interview one-liner:** "When a consumer dies, the group coordinator notices the missed heartbeats and triggers a rebalance that reassigns its partitions to the remaining consumers. Progress isn't lost: committed offsets live in Kafka's `__consumer_offsets` topic, so the new owner resumes from the last committed offset. Messages processed after that commit are re-read, which is why consumers must be idempotent."
-
 ---
 
 ## 5. Brokers, replication and leader failover
@@ -300,7 +304,7 @@ Leader failure → automatic failover:
 
 ---
 
-## 6. Durability: acks, ISR and min.insync.replicas (important)
+## 6. Durability: acks, ISR and min.insync.replicas ⭐
 
 These three settings decide **when** a write counts as safe and **who** may become the new leader. Example: RF=3 → leader (L) + followers F1, F2.
 
@@ -368,7 +372,8 @@ Case B, acks=all, RF=3, min.insync.replicas=2:
 4. L crashes → the new leader is chosen from the ISR → it **has** M → nothing acknowledged is lost.
 5. If L crashes **before** acking, the producer never got an ack → it retries (the idempotent producer prevents duplicates). M was never promised, so nothing broke.
 
-**Rule:** any message the producer was told succeeded exists on every ISR member, and only ISR members may become leader. Unacknowledged messages can vanish, but the producer knows and re-sends them.
+> [!TIP]
+> **Rule:** any message the producer was told succeeded exists on every ISR member, and only ISR members may become leader. Unacknowledged messages can vanish, but the producer knows and re-sends them.
 
 ### 6.3 The standard production setting, and how to choose
 
@@ -396,7 +401,7 @@ How to choose the settings, asking these in order:
 
 ---
 
-## 7. Commits and delivery guarantees (important)
+## 7. Commits and delivery guarantees ⭐
 
 A delivery guarantee is **not** one setting. It is decided at **three** layers, and the end-to-end result is the **weakest** link:
 ```
@@ -436,13 +441,13 @@ End-to-end result, the weakest layer wins:
 
 ---
 
-## 8. Idempotency: idempotent producer and idempotent consumer (important)
+## 8. Idempotency: idempotent producer and idempotent consumer ⭐
 
 What "idempotent" means: see "General definitions" at the top. Retries and re-deliveries are normal in distributed systems, so a duplicate must be harmless. Kafka needs it in two places, which fix two **different** duplicate problems:
 - **Idempotent producer:** stops a producer's **retries** from writing the same message into Kafka twice (8.1).
 - **Idempotent consumer:** stops **reprocessing** a message from repeating its side effect (8.2).
 
-### 8.1 Idempotent producer (important)
+### 8.1 Idempotent producer ⭐
 
 **The problem it solves:** the producer sends a message and waits for the ack.
 - If the ack is **lost** (network blip, timeout), the producer cannot tell whether the write happened, so it **retries**.
@@ -492,9 +497,7 @@ Where each side keeps its state:
 - It covers retries within **one** producer **session**. If the producer **restarts**, it gets a **new** PID and starts again from sequence 0, so the broker cannot link its messages to the old session.
 - It works **per partition**, not across partitions or topics (atomic writes across partitions need transactions).
 
-**Interview one-liner:** "The idempotent producer gets a producer id from the broker and keeps an in-memory sequence counter per partition. The broker drops any sequence number it has already accepted, so a retry after a lost ack doesn't create a duplicate. It only covers one producer session, so I still de-duplicate on a business id in the consumer."
-
-### 8.2 Idempotent consumer (important)
+### 8.2 Idempotent consumer ⭐
 
 **Idempotent consumer:** processing the same message twice leaves the system in the same state as processing it once.
 
@@ -541,8 +544,6 @@ read M (id = evt-9001)
 
 **Common mistake:** keeping the "already seen" record in memory or a non-durable cache. After a restart it is gone, and the duplicate gets through. The record must be as **durable** as the side effect.
 
-**Interview one-liner:** "A crash between processing and committing the offset means the message is redelivered, so I commit after processing and make the consumer idempotent: I record a unique event id in the same transaction as the side effect, so a replay hits the unique constraint and is skipped. For external APIs, I pass the event id as an idempotency key."
-
 ---
 
 ## 9. Ordering rules
@@ -585,7 +586,7 @@ Rebalancing pauses and duplicates → section 4.1. A hot partition from a busy k
 
 ---
 
-## 12. Mistakes card: from practice tests, re-read before interviews (important)
+## 12. Mistakes card: from practice tests, re-read before interviews ⭐
 
 | Wrong                                           | Right                                                                                          |
 |-------------------------------------------------|------------------------------------------------------------------------------------------------|
@@ -742,88 +743,9 @@ Quick decision rule:
 
 - Kafka alone can do the fan-out too (one consumer group per consumer), plus replay, but you build retries and DLQs yourself and run the cluster.
 
-**Interview one-liner:** "SQS is a managed work queue with built-in retries and a DLQ, SNS is push fan-out, and I combine them to fan one event out to several durable queues. I'd pick Kafka when I need replay, very high throughput, or several consumers reading the same stream independently."
-
 ---
 
-## 15. FAQs: quick recall
+## 15. Related notes
 
-**Q1:** What does Kafka solve that a traditional queue (SQS, RabbitMQ) doesn't? Name two things you can do with Kafka but not with a queue.
-
-**A:** Kafka is a retained, partitioned log, while a queue deletes a message as soon as it is acknowledged. Because Kafka keeps messages until the retention period ends, you can do two things a queue can't:
-- **Replay** history: reset a consumer's offset and re-read old messages, for example to reprocess data after a bug fix or to backfill a new service.
-- **Many independent consumer groups** can read the same stream, each at its own pace and with its own offsets.
-
-Kafka also handles very high throughput. Ordering is not the answer here: Kafka orders only within a partition, and SQS FIFO and RabbitMQ preserve order too. (Sections 1, 9)
-
-**Q2:** Explain topic, partition and offset to someone new. How are they related?
-
-**A:** A topic is a named channel for one kind of message, split into partitions: ordered, append-only lanes that hold the messages. An offset is a message's position inside its partition, so a message's address is topic + partition + offset. (Section 2)
-
-**Q3:** How does a producer pick a partition? What happens to ordering with a key versus no key?
-
-**A:** The producer decides. With a key, hash(key) % partitions sends the same key to the same partition, so its messages stay in order. With no key, round-robin or sticky batching spreads them, so there is no ordering across messages. (Section 3)
-
-**Q4:** A topic has 6 partitions and the consumer group has 10 consumers. What happens? How would you scale, and what are the risks?
-
-**A:** Each partition is read by exactly one consumer in a group, so 6 consumers get one partition each and the other 4 sit idle as hot standbys. The partition count is the ceiling on parallelism, so to process faster you need more partitions, but first check that the consumers really are the bottleneck (slow processing, a slow downstream database, small batches).
-
-Adding partitions has risks: the key-to-partition mapping changes, so existing keys can move and lose their ordering; partitions can be increased but never decreased; old messages are not redistributed; and more partitions add broker overhead and slower rebalances. That is why teams over-provision partitions up front. (Section 4)
-
-**Q5:** Two services must each process every message. How do you set that up, and how is it different from adding a consumer to the same group?
-
-**A:** Give each service its own consumer group: every group gets every message and keeps its own offsets, so each reads at its own pace. Adding a consumer to the same group doesn't duplicate messages; it only shares the partitions. (Sections 1, 4)
-
-**Q6:** What triggers a consumer-group rebalance, what does it cost, and how do you reduce its impact?
-
-**A:** A rebalance is triggered when a consumer joins, leaves or crashes, stops sending heartbeats, or takes too long between polls, or when a deployment or a partition change happens.
-- **Cost:** the classic "eager" protocol pauses every consumer in the group while it runs, which causes a lag spike; messages processed but not yet committed are read again by the new owner, causing duplicates; and stateful consumers lose their in-memory state.
-- **Reduce it:** cooperative rebalancing (only the affected partitions move), static group membership so a restart does not trigger one, tuned timeouts, committing offsets before partitions are revoked, and graceful shutdown.
-
-A rebalance only changes which consumer reads which partition; it never remaps messages or loses data. (Section 4)
-
-**Q7:** A partition's leader broker dies. What happens? Explain replication factor, ISR, min.insync.replicas and acks=all.
-
-**A:** The controller promotes an in-sync follower to leader on another broker; clients are redirected, and acknowledged data is safe. RF = total copies. ISR = replicas caught up with the leader. acks=all waits for the whole ISR; below min.insync.replicas, writes are refused. Safe setup: RF=3, min.insync.replicas=2, acks=all. (Sections 5, 6)
-
-**Q8:** Explain at-most-once, at-least-once and exactly-once delivery. What changes in consumer code, and how do you stay safe against duplicates?
-
-**A:** Commit then process = at-most-once (a crash loses the message). Process then commit = at-least-once (a crash duplicates it). Exactly-once = idempotent producer + transactions, and it only holds inside Kafka. In practice: at-least-once with an idempotent consumer (dedup on a message id, or upsert). (Section 7)
-
-**Q9:** One "poison" message keeps crashing the consumer and the partition is stuck. How do you handle it?
-
-**A:** Kafka has no per-message skip, so the partition stalls. Retry transient failures with a limit and backoff, using retry topics. After the retries, publish it to a dead-letter topic, commit the offset and move on; alert, fix, then replay from that topic. Schema validation and catching deserialization errors prevent it. (Section 11)
-
-**Q10:** Uber-style driver locations arrive at about 1 million events per second and need per-driver ordering. Design the topic: partitions, key, retention. What worries you about the key choice?
-
-**A:** Use driver_id as the key, so all of one driver's updates go to the same partition, in order, and the load spreads evenly because there are millions of drivers. The partition count is **not** tied to the number of users or the area; one partition holds many drivers. Size it from throughput and consumer parallelism, and take the larger number:
-- **Throughput:** 1M events/s × ~200 bytes ≈ 200 MB/s. With a rough rule of thumb of ~10 MB/s per partition, that is ~20 partitions.
-- **Consumers:** if one consumer handles ~10K events/s, you need ~100 consumers, so at least 100 partitions.
-- → Choose ~200 partitions to leave headroom, because the count is hard to change later.
-
-Retention comes from what consumers need and what storage costs: 200 MB/s ≈ 17 TB/day, or ~50 TB with replication factor 3. Consumers mostly want the latest position, so keep a short window (1–3 hours) or use log compaction keyed by driver to keep only the newest location. Location updates tolerate small losses, so acks=1 with batching and compression (e.g. lz4) favours throughput.
-
-Key worries: a city or region key would create hot partitions at rush hour (driver_id avoids that); even driver_id can skew if a few drivers send far more updates; and you cannot change the partition count later without remapping keys. (Sections 3, 4, 6, 10)
-
-**Q11:** Consumer lag is growing steadily in production. How do you diagnose it step by step, and what do you do for each likely cause?
-
-**A:** Lag is the latest offset minus the group's committed offset, per partition. First confirm it is really growing, then look at its shape:
-- High on **all** partitions → the consumers are too slow or too few, the downstream system is slow, the group is rebalancing constantly, or producers spiked.
-- High on **one** partition → suspect a hot key, or a stuck consumer with a poison message.
-
-Then check consumer health (processing time per message, errors and retries, garbage-collection pauses, frequent rebalances) and the downstream database or API, which is often the real bottleneck. Fix by cause:
-- slow processing → optimize, batch, or parallelize inside the consumer;
-- slow downstream → fix or scale it, add caching or batching;
-- too few consumers → add consumers up to the partition count; beyond that, add partitions (with the key-remapping caveat);
-- poison message → dead-letter topic;
-- hot key → re-key, split or salt the key;
-- rebalance storms → tune timeouts, use static membership;
-- a short spike → retention buffers it, so just watch it. (Section 11)
-
-**Q12:** Should the team use Kafka or SQS for an email notification queue?
-
-**A:** SQS is the better fit. Emails need no ordering, and SQS gives exactly what the job needs: per-message acknowledgement, automatic retries, a dead-letter queue, no partitions to size, and no servers to run. Kafka's strengths (replay, very high throughput, many independent consumers of one stream) are not needed for a plain email queue.
-- **Trade-off to mention:** standard SQS is at-least-once, so the same email can be sent twice; use an idempotency or dedup key.
-- **When the answer changes to Kafka:** the same events also feed other consumers (analytics, audit, fraud), replay or per-user ordering is needed, volume is extreme, or Kafka is already the company's event backbone and the notification service simply consumes from it.
-
-(Sections 1, 14)
+- [`AWS_SQS.md`](AWS_SQS.md): managed queues: SQS lifecycle, visibility timeout, DLQ, idempotency
+- [`databases.md`](databases.md): replication and quorums (section 13)

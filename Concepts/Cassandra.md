@@ -1,5 +1,42 @@
 # NoSQL Wide-Column Database Notes: Cassandra and DynamoDB (System Design interviews)
 
+## Table of contents
+
+- [Cheat sheet](#cheat-sheet)
+
+Cassandra basics:
+- [1. Data model: wide-column store vs relational table](#1-data-model-wide-column-store-vs-relational-table)
+- [2. Partition key: what it is ⭐](#2-partition-key-what-it-is-)
+- [3. Sort key / clustering key: order inside a partition, the "wide row" ⭐](#3-sort-key--clustering-key-order-inside-a-partition-the-wide-row-)
+	- [3.1 Primary key in SQL vs primary key in NoSQL, and how writes are done ⭐](#31-primary-key-in-sql-vs-primary-key-in-nosql-and-how-writes-are-done-)
+	- [3.2 TIMEUUID: a sort key that is unique and time-ordered ⭐](#32-timeuuid-a-sort-key-that-is-unique-and-time-ordered-)
+
+Key concepts (how it works inside):
+- [4. Partitioning: which node stores a partition ⭐](#4-partitioning-which-node-stores-a-partition-)
+- [5. Replication: how many copies and where they live ⭐](#5-replication-how-many-copies-and-where-they-live-)
+- [6. Consistency: how fresh a read is and how safe a write is ⭐](#6-consistency-how-fresh-a-read-is-and-how-safe-a-write-is-)
+- [7. Query routing: who handles my request? ⭐](#7-query-routing-who-handles-my-request-)
+- [8. Write model: commit log → memtable → SSTable ⭐](#8-write-model-commit-log--memtable--sstable-)
+- [9. Read model: how a read finds the data ⭐](#9-read-model-how-a-read-finds-the-data-)
+- [10. Gossip: how nodes know who is alive, with no central server ⭐](#10-gossip-how-nodes-know-who-is-alive-with-no-central-server-)
+- [11. Fault tolerance: a node fails, the cluster keeps working ⭐](#11-fault-tolerance-a-node-fails-the-cluster-keeps-working-)
+
+Data modeling, designing keys:
+- [12. Query-first design: start from access patterns](#12-query-first-design-start-from-access-patterns)
+- [13. Picking a good partition key (cardinality, hot partitions, size)](#13-picking-a-good-partition-key-cardinality-hot-partitions-size)
+- [14. Querying by another field (secondary access)](#14-querying-by-another-field-secondary-access)
+
+Choosing:
+- [15. SQL vs NoSQL: how to choose](#15-sql-vs-nosql-how-to-choose)
+- [16. Cassandra vs DynamoDB: when to pick which](#16-cassandra-vs-dynamodb-when-to-pick-which)
+
+Worked example:
+- [17. Offline message delivery (WhatsApp-style inbox)](#17-offline-message-delivery-whatsapp-style-inbox)
+
+- [18. Related notes](#18-related-notes)
+
+---
+
 **Abbreviations**
 - **AZ:** Availability Zone = an isolated datacenter inside one AWS region
 - **CL:** Consistency Level = how many replicas must reply before "success"
@@ -21,55 +58,7 @@
 - **vnode:** virtual node = one of the many small token ranges a physical node owns
 - **W / R:** number of replicas that confirm a Write / answer a Read
 
-Basics, partitioning, replication, consistency, routing and data modeling for wide-column stores. Related: `databases.md` (SQL, sharding, replication), `Kafka.md`.
-
-## Contents
-
-Cassandra basics:
-
-1. Data model: wide-column store vs relational table
-2. Partition key: what it is (important)
-3. Sort key / clustering key: order inside a partition (important)
-   - 3.1 Primary key in SQL vs NoSQL, and how writes are done (important)
-   - 3.2 TIMEUUID: a sort key that is unique and time-ordered (important)
-
-Key concepts (how it works inside):
-
-4. Partitioning: which node stores a partition (important)
-5. Replication: how many copies and where (important)
-   - 5.1 Replication factor + placement
-   - 5.2 Leaderless: no primary
-6. Consistency (important)
-   - 6.1 Consistency levels: ONE / QUORUM / ALL
-   - 6.2 Strong consistency: W + R > RF
-   - 6.3 Limits + conditional writes
-7. Query routing: who handles my request?
-8. Write model: commit log → memtable → SSTable
-9. Read model
-   - 9.1 Read path on one replica
-   - 9.2 Reading across replicas: digest reads + read repair
-   - 9.3 Why a partition read is fast (vs relational + index)
-10. Gossip: how nodes know who is alive
-11. Fault tolerance (important)
-    - 11.1 One replica dies: what happens
-    - 11.2 Node restarts: recovering its own data (commit log replay)
-    - 11.3 How a returning node catches up
-    - 11.4 How much can fail?
-
-Data modeling, designing keys (important):
-
-12. Query-first design: start from access patterns
-13. Picking a good partition key (cardinality, hot partitions, size)
-14. Querying by another field (secondary access)
-
-Choosing (important):
-
-15. SQL vs NoSQL: how to choose
-16. Cassandra vs DynamoDB: when to pick which
-
-Worked example:
-
-17. Offline message delivery (WhatsApp-style inbox)
+---
 
 ## Cheat sheet
 
@@ -133,7 +122,7 @@ Core difference:
 
 ---
 
-## 2. Partition key: what it is (important)
+## 2. Partition key: what it is ⭐
 
 A partition key is **not** a special format: it's just a **value** from your own data (e.g. receiver_id). You choose it as "this decides where the row lives".
 ```
@@ -147,7 +136,7 @@ Partition key: receiver_id      Sort key (optional): timestamp
 
 ---
 
-## 3. Sort key / clustering key: order inside a partition, the "wide row" (important)
+## 3. Sort key / clustering key: order inside a partition, the "wide row" ⭐
 
 Inside one partition, rows are stored contiguously and **pre-sorted** by the sort key (Cassandra: clustering key). On node C, one contiguous block on disk:
 ```
@@ -200,7 +189,7 @@ Terminology map, the same concepts under different names:
 | Query one partition                | `SELECT … WHERE receiver_id = 'user_42'` | `Query(PartitionKey = 'user_42')`  |
 | Range inside a partition           | `… AND ts > 100`                         | `KeyConditionExpression: SK > 100` |
 
-### 3.1 Primary key in SQL vs primary key in NoSQL, and how writes are done (important)
+### 3.1 Primary key in SQL vs primary key in NoSQL, and how writes are done ⭐
 
 - In **both**: primary key = uniquely identifies **one** row. Two rows can never share the same primary key.
 - Difference: Cassandra's primary key has **two** parts with **two** jobs.
@@ -259,9 +248,10 @@ Same table in SQL: `CREATE TABLE messages (chat_id ..., sent_at ..., text ..., P
 - The uniqueness rule is **identical**: same (chat_id, sent_at) = same row.
 - Difference: SQL has no idea of "chat_A's rows live on node 3, stored sorted"; Cassandra designs storage around it.
 
-**Rule:** many records share one **owner** (chat, driver, user) → put the owner in the **partition** key, and something **different** per record in the **clustering** key. Nothing different in the key → records collapse into **one** row.
+> [!TIP]
+> **Rule:** many records share one **owner** (chat, driver, user) → put the owner in the **partition** key, and something **different** per record in the **clustering** key. Nothing different in the key → records collapse into **one** row.
 
-### 3.2 TIMEUUID: a sort key that is unique and time-ordered (important)
+### 3.2 TIMEUUID: a sort key that is unique and time-ordered ⭐
 
 **Problem:** a timestamp alone as the sort key can collide.
 - Two servers write a row for the same partition in the **same** millisecond → same (partition key, timestamp) → same primary key → the 2nd write **overwrites** the 1st (3.1). A row is silently lost.
@@ -303,14 +293,15 @@ DynamoDB has no TIMEUUID type, so build the same idea yourself:
 - Composite string sort key: `"<timestamp>#<random id>"` (the same trick as the composite sort key in section 3).
 - Or a ULID / UUIDv7: standard ID formats that are also unique + time-sortable.
 
-**Rule:** an append-only log (audit, events, messages) → sort key = TIMEUUID, never a bare timestamp.
+> [!TIP]
+> **Rule:** an append-only log (audit, events, messages) → sort key = TIMEUUID, never a bare timestamp.
 
 ---
 
-## 4. Partitioning: which node stores a partition (important)
+## 4. Partitioning: which node stores a partition ⭐
 
 How it picks the node (hashing):
-- **This is consistent hashing (important):** the token ring is the hash ring, and adding a node moves only the keys in the range it takes over. Each node owns many small ranges (vnodes, num_tokens) for even load. Ring diagram: section 9.2 of `databases.md`.
+- **This is consistent hashing (important):** the token ring is the hash ring, and adding a node moves only the keys in the range it takes over. Each node owns many small ranges (vnodes, num_tokens) for even load. Ring diagram: section 14.2 of `databases.md`.
 - The DB hashes the partition key. The cluster's hash space (Cassandra's "token ring") is split into ranges, and each node owns a range (Cassandra default Murmur3 range: −2⁶³ … 2⁶³−1):
 ```
 Node A owns 0 … 3,000,000,000
@@ -340,7 +331,7 @@ Where a partition lands:
 
 ---
 
-## 5. Replication: how many copies and where they live (important)
+## 5. Replication: how many copies and where they live ⭐
 
 ### 5.1 Replication factor + placement
 
@@ -358,7 +349,7 @@ Where a partition lands:
 
 ---
 
-## 6. Consistency: how fresh a read is and how safe a write is (important)
+## 6. Consistency: how fresh a read is and how safe a write is ⭐
 
 ### 6.1 Consistency levels: ONE / QUORUM / ALL
 
@@ -405,7 +396,7 @@ status = :requested          → accept a booking only once
 
 ---
 
-## 7. Query routing: who handles my request? (important)
+## 7. Query routing: who handles my request? ⭐
 
 - There is **no** primary (section 5.2). Any node can take any request; for **that** request it becomes the **coordinator**. Coordinator = a per-request role, not a special node.
 - Every node knows the whole ring (which node owns which token ranges) through gossip (section 10) → any node can work out where a key lives, with no lookup service.
@@ -427,7 +418,7 @@ Replicas A, B, C  ──acks──▶ coordinator waits for CL acks (6.1) ──
 
 ---
 
-## 8. Write model: commit log → memtable → SSTable (important)
+## 8. Write model: commit log → memtable → SSTable ⭐
 
 Every write on a replica node touches 3 places:
 ```
@@ -454,7 +445,7 @@ Client write
 
 ---
 
-## 9. Read model: how a read finds the data (important)
+## 9. Read model: how a read finds the data ⭐
 
 ### 9.1 Read path on one replica
 
@@ -493,7 +484,7 @@ Wide-column (partition key = receiver_id), **one** hop:
 
 ---
 
-## 10. Gossip: how nodes know who is alive, with no central server (important)
+## 10. Gossip: how nodes know who is alive, with no central server ⭐
 
 How gossip spreads:
 ```
@@ -509,7 +500,7 @@ peers keep the newer info and pass it on → the whole cluster knows in ~log(N) 
 
 ---
 
-## 11. Fault tolerance: a node fails, the cluster keeps working (important)
+## 11. Fault tolerance: a node fails, the cluster keeps working ⭐
 
 ### 11.1 One replica dies: what happens
 
@@ -674,8 +665,6 @@ When to pick:
 - **Cassandra** → must run outside AWS or multi-cloud, massive **constant** write volume (time series, IoT, chat, location history), active-active across datacenters. Examples: Netflix, Apple, Instagram. Discord moved Cassandra → ScyllaDB (C++ rewrite, same model).
 - **Middle ground:** managed Cassandra (Amazon Keyspaces, DataStax Astra) = the Cassandra API without the ops.
 
-**Interview one-liner:** "Same model. DynamoDB = zero ops, AWS-native, best for most teams. Cassandra = runs anywhere, cheaper at huge steady writes, needs an ops team."
-
 ---
 
 ## 17. Offline message delivery (WhatsApp-style inbox)
@@ -702,3 +691,10 @@ DynamoDB:  Query(PartitionKey = 'user_X')
 Real-world retention trade-off:
 - WhatsApp keeps undelivered messages only for a **bounded** window (historically ~30 days, often shorter). If the device doesn't reconnect in time, the message is dropped.
 - That's a deliberate privacy / simplicity choice, not a Cassandra limit. Say it explicitly instead of assuming "never lose a message" is the only valid requirement.
+
+---
+
+## 18. Related notes
+
+- [`databases.md`](databases.md): SQL, sharding, replication
+- [`Kafka.md`](Kafka.md): partitions and consumer groups, durability, delivery guarantees

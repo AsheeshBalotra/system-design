@@ -10,7 +10,7 @@ Foundations:
 
 SQL querying:
 - [5. SQL query execution order (write vs run order)](#5-sql-query-execution-order-write-vs-run-order)
-- [6. NOT IN clause (and the NULL trap)](#6-not-in-clause-and-the-null-trap)⭐
+- [6. NOT IN clause (and the NULL trap) ⭐](#6-not-in-clause-and-the-null-trap-)
 - [7. Aggregate methods (SQL)](#7-aggregate-methods-sql)
 
 Choosing and storing data:
@@ -34,9 +34,10 @@ Scaling:
 Distributed systems and applied:
 - [16. Two-phase commit (2PC)](#16-two-phase-commit-2pc)
 - [17. CDC (change data capture) ⭐](#17-cdc-change-data-capture-)
-- [18. Search at scale (Elasticsearch + CQRS): see `ElasticSearch.md`](#18-search-at-scale-elasticsearch--cqrs-see-elasticsearchmd)
-- [19. Trace a request (ties sections 2, 13, 17, 18 together)](#19-trace-a-request-ties-sections-2-13-17-18-together)
-- [20. Geohash: storing and searching location data in a B-tree](#20-geohash-storing-and-searching-location-data-in-a-b-tree)
+- [18. Trace a request (ties sections 2, 13 and 17 together)](#18-trace-a-request-ties-sections-2-13-and-17-together)
+- [19. Geohash: storing and searching location data in a B-tree](#19-geohash-storing-and-searching-location-data-in-a-b-tree)
+
+- [20. Related notes](#20-related-notes)
 
 ---
 
@@ -233,11 +234,9 @@ You **write** SELECT first, but the database **runs** the clauses in this order:
 8. LIMIT     keep N rows
 ```
 
-**Interview one-liner:** "You write SELECT → FROM → … → ORDER BY → LIMIT, but the DB executes FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT."
-
 ---
 
-## 6. NOT IN clause (and the NULL trap)⭐
+## 6. NOT IN clause (and the NULL trap) ⭐
 
 **What:** filters rows whose value does **not** match **any** value in a list (or subquery).
 
@@ -356,7 +355,8 @@ How a write to an existing primary key behaves:
 
 - Overwrite or error: the same key never gives 4 records. Each entry needs its **own** unique primary key.
 
-**Rule:** many records share one **owner** (chat, driver, user) → put the owner in the **partition** key, and something **different** per record in the **clustering** key. Nothing different in the key → records collapse into **one** row.
+> [!TIP]
+> **Rule:** many records share one **owner** (chat, driver, user) → put the owner in the **partition** key, and something **different** per record in the **clustering** key. Nothing different in the key → records collapse into **one** row.
 
 See also: section 3.1 of `Cassandra.md`.
 
@@ -455,10 +455,6 @@ part N      = bytes [(N-1) × part_size, min(N × part_size, file_size))
 
 Put a CDN in front so popular files are served from the edge; private files use a presigned GET URL (or signed cookies).
 
-### 11.9 Interview one-liner
-
-"Files go to S3, and the DB keeps only the key and metadata. Clients upload directly with presigned URLs, using multipart upload for large files; S3 replicates for durability and a CDN serves downloads."
-
 ---
 
 ## 12. Large file upload (Dropbox / Drive style)
@@ -532,8 +528,6 @@ Each technology has its own name for W (and R):
 - On a primary failure, promote the replica with the highest log position (LSN, log sequence number) → it has every acknowledged write.
 
 See also: section 6 of `Cassandra.md` (consistency levels), section 6 of `Kafka.md` (acks, min.insync.replicas).
-
-**Interview one-liner:** "Waiting for all replicas is strongly consistent, but one failure blocks writes. Waiting for a quorum (W + R > N) keeps it strong and tolerates minority failures; if the quorum is lost, fail the write rather than risk losing it."
 
 ### 13.2 Replication lag: 3 consistency problems
 
@@ -748,7 +742,9 @@ txId = 1,000,000,000,000 << 23 | 5000 << 10 | 7 = 8388608000005120007
 
 Later calls hold **only** the txId (a status poll, the NPCI callback with no JWT), so the shard must come from the ID.
 
-**Rule:** to read a field, shift right by the number of bits **below** it, then AND with (2^(field width) − 1), which keeps only that field's bits.
+> [!TIP]
+> **Rule:** to read a field, shift right by the number of bits **below** it, then AND with (2^(field width) − 1), which keeps only that field's bits.
+
 ```
 shard = (txId >> 10) & 8191   → 5000 → mapping[5000] → node 3
                                 (8191 = 2^13 − 1, the 13 shard bits)
@@ -763,8 +759,6 @@ time  = txId >> 23
 3. **Cross-shard transactions:** one transaction spans shards → no single-node ACID. **Fix:** 2PC (strong, blocking, section 16) or Saga (compensating steps, eventual).
 4. **Resharding:** hash % N changes when N changes → a huge data shuffle. **Fix:** consistent hashing (14.2) or logical shards (14.3); move shard by shard, live.
 5. **Operational complexity:** routing, the shard map, more moving parts. **Fix:** managed stores (DynamoDB auto-partitions) or a sharding proxy (Vitess).
-
-**Interview one-liner (section 14):** "Shard only when writes or storage outgrow one leader. Hash the shard key into a fixed number of logical shards, map them to nodes with a table, and embed the logical shard in Snowflake-style IDs, so any ID routes to its shard."
 
 ---
 
@@ -790,8 +784,6 @@ When to add which (rough thresholds):
 
 - Reads have no fsync, so they scale with cache + replicas instead of sharding → a higher threshold.
 - SQL reads on one node: HDD ~100–500/sec, SSD ~10k–50k/sec.
-
-**Interview one-liner:** "Shard by hashing the key; replicate each shard with a leader + 2 followers across AZs. Reads hit the cache, then followers; writes go to the shard leader with semi-sync."
 
 ---
 
@@ -854,20 +846,14 @@ Tools: Debezium (WAL → Kafka), AWS DMS (Database Migration Service), DynamoDB 
 
 ---
 
-## 18. Search at scale (Elasticsearch + CQRS): see `ElasticSearch.md`
-
-Covered in `ElasticSearch.md`, from the inverted index to CQRS.
-
----
-
-## 19. Trace a request (ties sections 2, 13, 17, 18 together)
+## 18. Trace a request (ties sections 2, 13 and 17 together)
 
 Example: a user updates their profile photo on a social app.
 1. The client calls the app server, which runs `UPDATE users SET photo_url=... WHERE id=42`.
 2. **Write path (sections 1–2, ACID + WAL):** Postgres writes the WAL → fsync → COMMIT OK → the app returns 200.
 3. **Replication (section 13):** the WAL is streamed to read replicas. During the lag, a read can show the old photo (read-your-own-writes).
 4. **CDC (section 17):** Debezium tails the same WAL → publishes a before / after event to Kafka.
-5. **Downstream consumers** (section 18 → `ElasticSearch.md`, CQRS) read from Kafka in parallel:
+5. **Downstream consumers** (`ElasticSearch.md`, CQRS) read from Kafka in parallel:
    - **Cache invalidation:** delete the Redis key for user:42.
    - **Search index sync:** update the user's document in Elasticsearch.
    - **Audit log:** append the change to an audit table.
@@ -877,13 +863,13 @@ Example: a user updates their profile photo on a social app.
 
 ---
 
-## 20. Geohash: storing and searching location data in a B-tree
+## 19. Geohash: storing and searching location data in a B-tree
 
 **Problem:** lat / lng is 2D. A normal B-tree index only sorts **one** dimension. Indexing lat alone or lng alone can't answer "find nearby points": two points close in real space can be far apart numerically (and lng wraps at ±180°).
 
 **Geohash's trick:** squash 2D (lat, lng) into **one** sortable string, so that "close in string prefix" ≈ "close in real space". Once it's a string, it can live in an ordinary B-tree index: no special geospatial index is needed.
 
-### 20.1 How a geohash is calculated
+### 19.1 How a geohash is calculated
 
 Step 1, binary search each dimension on its own (lng -180..180, lat -90..90): right half → bit 1, left half → bit 0, repeat on that half. For lng = 5.6:
 ```
@@ -909,7 +895,7 @@ Precision (roughly, at the equator): 1 char ≈ 5,000 km | 3 chars ≈ 156 km | 
 - **Why prefix ≈ proximity:** every bit halves the bounding box, so two geohashes sharing a long prefix are both guaranteed to be inside the same small box.
 - **Boundary caveat:** two points can be meters apart but land in different cells if they straddle a grid line. Fix: also check the 8 neighboring cells.
 
-### 20.2 How existing B-trees store and search geohashes
+### 19.2 How existing B-trees store and search geohashes
 
 A B-tree sorts strings, and sort order on a geohash = spatial locality, so:
 1. Store the geohash as an indexed column (or as a sort key in DynamoDB).
@@ -927,8 +913,15 @@ SELECT * FROM places WHERE geohash LIKE '9q8yy%';
 SELECT * FROM places WHERE geohash >= '9q8yy' AND geohash < '9q8yz';
 ```
 
-**Interview one-liner:** "Geohash turns a 2D problem into a 1D string-prefix problem, so any database's existing B-tree index can index location data: no new data structure required."
-
 **Quadtree:** splits space into 4 quadrants only where points are dense. Better for uneven data and nearest-neighbour queries, but it needs its own tree instead of a B-tree.
 
 See also: the full geohash + quadtree + PostGIS + Redis GEO deep dive in `Designs/Uber/Uber-notes.txt`.
+
+---
+
+## 20. Related notes
+
+- [`Cassandra.md`](Cassandra.md): partition and sort key design, hot partitions, SQL vs NoSQL checklist, Cassandra vs DynamoDB
+- [`Redis_Cache.md`](Redis_Cache.md): Redis Cluster hash slots, caching
+- [`Kafka.md`](Kafka.md): acks and min.insync.replicas, the log CDC publishes to
+- [`ElasticSearch.md`](ElasticSearch.md): the search index fed by CDC, CQRS

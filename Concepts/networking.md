@@ -1,5 +1,48 @@
 # Networking and System Design Notes (System Design interviews)
 
+## Table of contents
+
+- [Cheat sheet](#cheat-sheet)
+- [1. How to approach a system design problem](#1-how-to-approach-a-system-design-problem)
+- [2. Requirements](#2-requirements)
+- [3. Core entities](#3-core-entities)
+- [4. OSI 7 layers (a quick refresher)](#4-osi-7-layers-a-quick-refresher)
+- [5. URL structure](#5-url-structure)
+- [6. DNS (Domain Name System)](#6-dns-domain-name-system)
+- [7. HTTP headers and body](#7-http-headers-and-body)
+- [8. API styles](#8-api-styles)
+	- [8.1 REST (Representational State Transfer) ⭐](#81-rest-representational-state-transfer-)
+	- [8.2 Making POST idempotent: getting idempotent behavior out of a non-idempotent method ⭐](#82-making-post-idempotent-getting-idempotent-behavior-out-of-a-non-idempotent-method-)
+	- [8.3 GraphQL (created by Facebook, now Meta)](#83-graphql-created-by-facebook-now-meta)
+	- [8.4 gRPC: Remote Procedure Call](#84-grpc-remote-procedure-call)
+	- [8.5 REST vs GraphQL vs gRPC: quick contrast, lock this in ⭐](#85-rest-vs-graphql-vs-grpc-quick-contrast-lock-this-in-)
+- [9. CDN (Content Delivery Network): HTTP caching at the network edge ⭐](#9-cdn-content-delivery-network-http-caching-at-the-network-edge-)
+	- [9.1 What it is and the problem it solves](#91-what-it-is-and-the-problem-it-solves)
+	- [9.2 Where it sits in the HLD: the first hop, in front of everything](#92-where-it-sits-in-the-hld-the-first-hop-in-front-of-everything)
+	- [9.3 Do I host the CDN myself? Who keeps the mapping?](#93-do-i-host-the-cdn-myself-who-keeps-the-mapping)
+	- [9.4 How a request reaches the CDN: plain DNS, nothing client-side](#94-how-a-request-reaches-the-cdn-plain-dns-nothing-client-side)
+	- [9.5 The caching decision: what happens once a request lands at the edge](#95-the-caching-decision-what-happens-once-a-request-lands-at-the-edge)
+	- [9.6 On a miss, does the CDN pass the request back to my app server? ⭐](#96-on-a-miss-does-the-cdn-pass-the-request-back-to-my-app-server-)
+	- [9.7 How does the CDN know it already has a cached response for this API? ⭐](#97-how-does-the-cdn-know-it-already-has-a-cached-response-for-this-api-)
+	- [9.8 What if the endpoint later returns a different response? ⭐](#98-what-if-the-endpoint-later-returns-a-different-response-)
+	- [9.9 Which responses do we generally cache at a CDN? ⭐](#99-which-responses-do-we-generally-cache-at-a-cdn-)
+	- [9.10 Advantages](#910-advantages)
+	- [9.11 Failure cases](#911-failure-cases)
+	- [9.12 When not to use it](#912-when-not-to-use-it)
+- [10. Real-time communication](#10-real-time-communication)
+	- [10.1 How this relates to API styles (section 8): two different axes](#101-how-this-relates-to-api-styles-section-8-two-different-axes)
+	- [10.2 Server-Sent Events (SSE): real-time push communication](#102-server-sent-events-sse-real-time-push-communication)
+	- [10.3 WebSockets](#103-websockets)
+	- [10.4 Webhooks (server → server push over plain HTTP)](#104-webhooks-server--server-push-over-plain-http)
+	- [10.5 Long polling vs SSE vs WebSocket: connection mechanics ⭐](#105-long-polling-vs-sse-vs-websocket-connection-mechanics-)
+	- [10.6 WebRTC: peer-to-peer communication](#106-webrtc-peer-to-peer-communication)
+	- [10.7 The decision rule (carry this into interviews) ⭐](#107-the-decision-rule-carry-this-into-interviews-)
+- [11. Load balancers](#11-load-balancers)
+	- [11.1 API gateway ⭐](#111-api-gateway-)
+- [12. Related notes](#12-related-notes)
+
+---
+
 **Abbreviations**
 - **CDN:** content delivery network
 - **DNS:** Domain Name System
@@ -13,36 +56,7 @@
 - **TTL:** time to live (how long a cached copy stays valid)
 - **UDP:** User Datagram Protocol (no delivery or ordering guarantees, no retransmission)
 
-How to approach a design, and the networking building blocks: HTTP, API styles, CDN, real-time communication, load balancers and API gateways. Related: `Redis_Cache.md` (caching), `TLS_JWT_Security.md` (TLS and auth), `numbers.md` (latency numbers).
-
-## Contents
-
-1. How to approach a system design problem: steps, "node" definition, app types
-2. Requirements: functional vs non-functional
-3. Core entities: identifying actors / entities
-4. OSI 7 layers: a quick refresher
-5. URL structure: protocol, subdomain, domain, TLD, path, query
-6. DNS: Domain Name System
-7. HTTP headers and body: structure, required headers, 1.0 vs 1.1, Upgrade
-8. API styles
-   - 8.1 REST (important): methods, status codes, safe and idempotent
-   - 8.2 Making POST idempotent (important)
-   - 8.3 GraphQL
-   - 8.4 gRPC: protobuf, HTTP/2, when to use which
-   - 8.5 REST vs GraphQL vs gRPC (important)
-9. CDN: HTTP caching at the network edge (important): origins, cache key, freshness, what to cache
-10. Real-time communication
-    - 10.1 How this relates to API styles: two different axes
-    - 10.2 Server-Sent Events (SSE)
-    - 10.3 WebSockets, + disadvantages
-    - 10.4 Webhooks: server → server push, where used, benefits
-    - 10.5 Long polling vs SSE vs WebSocket (important): + which one to pick (how many updates, how long)
-    - 10.6 WebRTC: peer-to-peer calls, signaling, STUN / TURN, SFU
-    - 10.7 The decision rule (important)
-11. Load balancers
-    - 11.1 API gateway (important): vs load balancer
-12. Caching: see `Redis_Cache.md` (section 10)
-13. TLS + JWT / auth: see `TLS_JWT_Security.md`
+---
 
 ## Cheat sheet
 
@@ -215,13 +229,11 @@ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=   ← derived from the
 - **What happens after 101:** HTTP is done. The same TCP connection is now repurposed to speak the WebSocket protocol (RFC 6455): no more HTTP request / response lines, just binary / text frames either side can send at any time. This is exactly the "connection starts" mechanic described in the WebSocket column of 10.5.
 - **Contrast:** SSE and long polling **never** send Upgrade / `Connection: Upgrade` at all. They stay plain HTTP the entire time (SSE = one never-ending chunked response, long polling = repeated normal request / response cycles): no protocol switch, no 101 status code, no Sec-WebSocket-* headers. That's the single header-level tell for "is this a WebSocket or not" when reading raw HTTP traffic.
 
-**Interview one-liner:** "An HTTP message = start / status line + headers (metadata) + blank line + optional body (the data). HTTP/1.1 requires a Host header (unlike 1.0) and reuses one TCP connection for multiple requests by default, instead of 1.0's one request per connection. Connection: keep-alive / close controls whether that TCP connection is reused or dropped; Connection: Upgrade + Upgrade: websocket (client), answered by 101 Switching Protocols (server), is the specific handshake that hands the TCP connection off to WebSocket. SSE and long polling never send these, staying plain HTTP throughout."
-
 ---
 
 ## 8. API styles
 
-### 8.1 REST (Representational State Transfer) (important)
+### 8.1 REST (Representational State Transfer) ⭐
 
 An architectural style built on top of HTTP. You model your system as resources (nouns) identified by URLs, and you act on them with HTTP verbs.
 
@@ -275,7 +287,7 @@ Server Error (5xx)
 
 E.g. Amazon S3, Twitter/X.
 
-### 8.2 Making POST idempotent: getting idempotent behavior out of a non-idempotent method (important)
+### 8.2 Making POST idempotent: getting idempotent behavior out of a non-idempotent method ⭐
 
 POST is not idempotent by spec: calling it N times creates N resources. But production systems (payments, order creation) can't tolerate that when a client retries after a timeout. So the **application** layer has to manufacture idempotent behavior on top of a method that doesn't give it for free.
 
@@ -419,7 +431,7 @@ gRPC shines in microservices architectures where services need to communicate ef
 When to use which:
 - **Use gRPC when:**
   - you need high performance, especially for systems with many RPCs,
-  - you're in a microservices architecture where low latency is crucial,
+  - you're in a microservices architecture where low latency matters most,
   - you need to support streaming,
   - you're in a polyglot environment with multiple programming languages,
   - you need strong typing and contract-based development.
@@ -429,7 +441,7 @@ When to use which:
   - you need to support caching on the client side or on intermediary servers,
   - you're building a public API accessible to a wide range of clients.
 
-### 8.5 REST vs GraphQL vs gRPC: quick contrast, lock this in (important)
+### 8.5 REST vs GraphQL vs gRPC: quick contrast, lock this in ⭐
 
 |                        | REST                     | GraphQL                            | gRPC                                     |
 |------------------------|--------------------------|------------------------------------|------------------------------------------|
@@ -444,7 +456,7 @@ When to use which:
 
 ---
 
-## 9. CDN (Content Delivery Network): HTTP caching at the network edge (important)
+## 9. CDN (Content Delivery Network): HTTP caching at the network edge ⭐
 
 Questions this section answers; read top → down, each answer builds on the previous one:
 - What is a CDN, and why add one? → 9.1
@@ -492,12 +504,13 @@ Not "inside" your architecture: the whole architecture sits **behind** it.
 
 ### 9.3 Do I host the CDN myself? Who keeps the mapping?
 
-**Q:** Do I host the CDN myself? Who keeps the mapping?
-
-**A:** No. You **onboard** onto a provider's ready-made servers (CloudFront, Cloudflare, Akamai).
-- The provider runs the edge servers (600+ locations), shared by thousands of apps.
-- You own only the config (the "distribution"): which origin to fetch from (the mapping, see 9.6), caching rules (TTL), and DNS pointing your domain at it (see 9.4).
-- Only giants build their own (Netflix Open Connect). In interviews, assume a managed CDN.
+> [!NOTE]
+> **Q:** Do I host the CDN myself? Who keeps the mapping?
+>
+> **A:** No. You **onboard** onto a provider's ready-made servers (CloudFront, Cloudflare, Akamai).
+> - The provider runs the edge servers (600+ locations), shared by thousands of apps.
+> - You own only the config (the "distribution"): which origin to fetch from (the mapping, see 9.6), caching rules (TTL), and DNS pointing your domain at it (see 9.4).
+> - Only giants build their own (Netflix Open Connect). In interviews, assume a managed CDN.
 
 ### 9.4 How a request reaches the CDN: plain DNS, nothing client-side
 
@@ -527,64 +540,68 @@ Request arrives → edge checks ITS OWN local cache for this cache key (see 9.7)
          → every OTHER nearby user, within the TTL, now gets a HIT
 ```
 
-### 9.6 On a miss, does the CDN pass the request back to my app server? (important)
+### 9.6 On a miss, does the CDN pass the request back to my app server? ⭐
 
-**Q:** On a miss, does the CDN pass the request back to my app server?
+> [!NOTE]
+> **Q:** On a miss, does the CDN pass the request back to my app server?
+>
+> **A:** Only if the app server is the origin you mapped for that URL path. You tell the CDN, per path, where to fetch from on a miss:
+>
+> | Request path         | On a miss, the CDN fetches from                  |
+> |----------------------|--------------------------------------------------|
+> | /static/*, /videos/* | S3 bucket (app servers never see these requests) |
+> | /api/*               | Load Balancer → app servers                      |
+>
+> For example:
+> ```
+> GET cdn.x.com/videos/123.mp4 → edge MISS → CDN fetches from S3 → caches it → returns it
+> GET cdn.x.com/api/feed       → CDN forwards to LB → app server (not cached)
+> ```
+>
+> - Most common setup: only static / media go via the CDN; the app calls the API directly (api.x.com → LB).
+>
+> At scale, two extras protect the origin on a miss:
+> - **Origin Shield:** edges first ask one bigger regional cache → the origin is hit ~once per file.
+> - **Request collapsing:** 1000 users miss the same file at once → only 1 request goes to the origin (the same idea as the cache-stampede lock, section 9.7 of `Redis_Cache.md`).
 
-**A:** Only if the app server is the origin you mapped for that URL path. You tell the CDN, per path, where to fetch from on a miss:
+### 9.7 How does the CDN know it already has a cached response for this API? ⭐
 
-| Request path         | On a miss, the CDN fetches from                  |
-|----------------------|--------------------------------------------------|
-| /static/*, /videos/* | S3 bucket (app servers never see these requests) |
-| /api/*               | Load Balancer → app servers                      |
+> [!NOTE]
+> **Q:** How does the CDN know it already has a cached response for this API?
+>
+> **A:** By the **cache key** = a hash of the request parts **you** choose in the cache policy. Default = method + host + path. Optional = + chosen query params + chosen headers + chosen cookies:
+> ```
+> GET /api/products/42?lang=en  → K1
+> GET /api/products/42?lang=fr  → K2   (only if lang is in the key)
+> GET /api/products/42?utm=abc  → K1   (utm not in the key → ignored)
+> ```
+>
+> - Exact key match only: the CDN never compares response bodies.
+> - Only GET / HEAD are cached; POST / PUT / DELETE always go to the origin.
+> - It works only because HTTP requests are repeatable / addressable (same method + URL = same key). GraphQL / gRPC / WebSocket have no stable request identity to cache against (see 8.5).
+> - **Risk:** more params / headers / cookies in the key → more distinct objects → a lower hit ratio.
 
-For example:
-```
-GET cdn.x.com/videos/123.mp4 → edge MISS → CDN fetches from S3 → caches it → returns it
-GET cdn.x.com/api/feed       → CDN forwards to LB → app server (not cached)
-```
+### 9.8 What if the endpoint later returns a different response? ⭐
 
-- Most common setup: only static / media go via the CDN; the app calls the API directly (api.x.com → LB).
+> [!NOTE]
+> **Q:** What if the endpoint later returns a different response?
+>
+> **A:** The CDN does **not** know. It keeps serving the old cached copy until its TTL ends.
+> - TTL = how long stale data is OK. Data that must always be fresh → don't cache it at the CDN.
+> - Need the new version sooner?
+>   - Files: change the URL (app.v2.js) → a new cache key → no stale copy (the best option).
+>   - APIs: keep the TTL short (seconds to minutes).
+>   - Urgent fix: invalidate (purge) the path on the CDN: takes minutes and costs money.
 
-At scale, two extras protect the origin on a miss:
-- **Origin Shield:** edges first ask one bigger regional cache → the origin is hit ~once per file.
-- **Request collapsing:** 1000 users miss the same file at once → only 1 request goes to the origin (the same idea as the cache-stampede lock, section 10.7 of `Redis_Cache.md`).
+### 9.9 Which responses do we generally cache at a CDN? ⭐
 
-### 9.7 How does the CDN know it already has a cached response for this API? (important)
-
-**Q:** How does the CDN know it already has a cached response for this API?
-
-**A:** By the **cache key** = a hash of the request parts **you** choose in the cache policy. Default = method + host + path. Optional = + chosen query params + chosen headers + chosen cookies:
-```
-GET /api/products/42?lang=en  → K1
-GET /api/products/42?lang=fr  → K2   (only if lang is in the key)
-GET /api/products/42?utm=abc  → K1   (utm not in the key → ignored)
-```
-
-- Exact key match only: the CDN never compares response bodies.
-- Only GET / HEAD are cached; POST / PUT / DELETE always go to the origin.
-- It works only because HTTP requests are repeatable / addressable (same method + URL = same key). GraphQL / gRPC / WebSocket have no stable request identity to cache against (see 8.5).
-- **Risk:** more params / headers / cookies in the key → more distinct objects → a lower hit ratio.
-
-### 9.8 What if the endpoint later returns a different response? (important)
-
-**Q:** What if the endpoint later returns a different response?
-
-**A:** The CDN does **not** know. It keeps serving the old cached copy until its TTL ends.
-- TTL = how long stale data is OK. Data that must always be fresh → don't cache it at the CDN.
-- Need the new version sooner?
-  - Files: change the URL (app.v2.js) → a new cache key → no stale copy (the best option).
-  - APIs: keep the TTL short (seconds to minutes).
-  - Urgent fix: invalidate (purge) the path on the CDN: takes minutes and costs money.
-
-### 9.9 Which responses do we generally cache at a CDN? (important)
-
-**Q:** Which responses do we generally cache at a CDN?
-
-**A:** Cache what is the **same** for every user **and** OK to be a little old.
-- **Cache:** static files and public, same-for-everyone data. E.g. product images · YouTube video segments · trending list (short TTL).
-- **Don't cache:** per-user data (profile, cart), must-be-fresh data (the price at checkout), writes.
-- **Trap:** GET /api/users/me/profile = the same URL for a different user → if cached, B sees A's data. Fix: the origin sends `Cache-Control: private` / `no-store` (per-user data → Redis).
+> [!NOTE]
+> **Q:** Which responses do we generally cache at a CDN?
+>
+> **A:** Cache what is the **same** for every user **and** OK to be a little old.
+> - **Cache:** static files and public, same-for-everyone data. E.g. product images · YouTube video segments · trending list (short TTL).
+> - **Don't cache:** per-user data (profile, cart), must-be-fresh data (the price at checkout), writes.
+> - **Trap:** GET /api/users/me/profile = the same URL for a different user → if cached, B sees A's data. Fix: the origin sends `Cache-Control: private` / `no-store` (per-user data → Redis).
 
 ### 9.10 Advantages
 
@@ -670,7 +687,7 @@ WebSocket:  client ◀─────▶ server   (either side sends anytime; tw
 4. **Infra compatibility:** the Upgrade handshake can be blocked or mishandled by strict corporate proxies / firewalls / older load balancers. (This is why Socket.IO defaults to long polling **first** and tries to upgrade to WebSocket only if the environment allows it: you can't assume it'll always work.)
 5. **Operational / debugging complexity:** a WebSocket session is a long stream of arbitrary frames: harder to log, replay and reason about than a one-shot request you can curl and inspect. Reconnection logic is also on you to build (unlike SSE, which gets auto-reconnect for free via the browser's EventSource).
 
-**The takeaway:** if an app only ever needs **server → client** push (AI streaming, notifications, price tickers), paying WebSocket's stateful-connection tax for a bidirectional capability it never uses is pure waste: SSE or polling is cheaper and simpler. Choose the cheapest mechanism that satisfies the actual requirement, not the most powerful one available (the same principle as the caching strategy trade-offs in section 10.1 of `Redis_Cache.md`).
+**The takeaway:** if an app only ever needs **server → client** push (AI streaming, notifications, price tickers), paying WebSocket's stateful-connection tax for a bidirectional capability it never uses is pure waste: SSE or polling is cheaper and simpler. Choose the cheapest mechanism that satisfies the actual requirement, not the most powerful one available (the same principle as the caching strategy trade-offs in section 9.1 of `Redis_Cache.md`).
 
 ### 10.4 Webhooks (server → server push over plain HTTP)
 
@@ -686,7 +703,7 @@ WebSocket:  client ◀─────▶ server   (either side sends anytime; tw
 
 See also: the worked example in §2.3 of `Designs/Payments/Payments-notes.txt` (the NPCI callback).
 
-### 10.5 Long polling vs SSE vs WebSocket: connection mechanics (important)
+### 10.5 Long polling vs SSE vs WebSocket: connection mechanics ⭐
 
 All three eventually sit on top of **one** underlying TCP connection. What differs is what's happening at the HTTP / application layer on top of that TCP pipe: how the connection is opened, whether HTTP itself continues to apply, and how / when it ends.
 
@@ -722,8 +739,6 @@ All three eventually sit on top of **one** underlying TCP connection. What diffe
 - **Directionality:** both directions, at any time, independently (full-duplex).
 - **When to use it:** true two-way, real-time, high-frequency updates (chat, live cursors / collaboration, multiplayer / gaming, presence); you need client → server push without a fresh HTTP request each time; you're willing to handle the Upgrade handshake and any proxy / firewall issues with it.
 - **Cons:** it needs the Upgrade handshake (some strict corporate proxies / firewalls block it, requiring a fallback); a stateful connection = harder load balancing (needs sticky sessions or a shared pub/sub layer across servers); holding many open sockets is more server resource-intensive than plain request / response.
-
-**Interview one-liner:** "Long polling = repeated short-lived HTTP request / response cycles, each closing and reopening. SSE = one HTTP GET whose response body simply never finishes (chunked, no Content-Length): still plain HTTP the whole time. WebSocket = one HTTP request that upgrades (101 Switching Protocols) and then abandons HTTP entirely for its own binary / text framed protocol over the same TCP connection, enabling true two-way push."
 
 Which one to pick (important): how many updates does the client need, and for how long?
 
@@ -777,9 +792,7 @@ Group calls: peer-to-peer does not scale, because each peer must upload its stre
 - **Use for:** 1:1 or group voice / video calls, screen sharing, low-latency peer-to-peer file transfer, cloud gaming, live streams that need sub-second latency.
 - **Avoid for:** chat messages and notifications (WebSocket / SSE are simpler); broadcasting one stream to millions of viewers (use HLS / DASH through a CDN, which trades a few seconds of latency for massive scale).
 
-**Interview one-liner:** "WebRTC sends audio, video and data peer-to-peer over UDP with built-in encryption. My server only handles signaling over WebSocket (SDP offer / answer and ICE candidates); STUN finds public addresses, and TURN relays when a direct path fails. For group calls I'd use an SFU, so each client uploads once and the server forwards the streams."
-
-### 10.7 The decision rule (carry this into interviews) (important)
+### 10.7 The decision rule (carry this into interviews) ⭐
 
 1. Updates rare / simplicity matters? → polling (or long polling).
 2. One-way server → client stream? → SSE (simpler, auto-reconnect; e.g. notifications, ChatGPT streaming).
@@ -794,7 +807,7 @@ Algorithms:
 - **Least connections:** requests go to the server with the fewest active connections.
 - **Least response time:** requests go to the server with the fastest response time.
 
-### 11.1 API gateway (important)
+### 11.1 API gateway ⭐
 
 **API (Application Programming Interface) gateway:** the single entry point ("front door") between clients and backend services. Every request hits it first; it routes to the right service after handling shared concerns. Placed: Client → DNS (Domain Name System) → Load Balancer (LB) → API Gateway → services.
 
@@ -830,18 +843,10 @@ What it does (centralizes cross-cutting concerns, so services don't each redo th
 
 Examples: AWS API Gateway | Kong | Apigee | NGINX | Zuul (Netflix).
 
-**Interview one-liner:** "An API Gateway is the single entry point in front of backend services that centralizes routing, auth, rate limiting, SSL, caching and logging: clients get one stable endpoint, and services stay private and simple. Standard in microservices; placed after the load balancer. The LB spreads load, the gateway adds API-level intelligence."
-
 ---
 
-## 12. Caching: see `Redis_Cache.md`
+## 12. Related notes
 
-The caching notes live in section 10 of `Redis_Cache.md` (strategies, eviction policies, invalidation, and the penetration / avalanche / stampede deep dive).
-
----
-
-## 13. TLS and JWT / auth: see `TLS_JWT_Security.md`
-
-**TLS in one line:** encrypts + authenticates client ↔ server traffic: an asymmetric handshake (verified via the server's certificate) agrees on a session key, then fast symmetric crypto (AES) encrypts the data.
-
-These notes live in their own file, `TLS_JWT_Security.md` (TLS handshake, keys, certificates, CAs, base64, TLS FAQs, the Authorization header, JWT, refresh tokens).
+- [`Redis_Cache.md`](Redis_Cache.md): caching (section 9): strategies, eviction, invalidation, and the penetration / avalanche / stampede deep dive
+- [`TLS_JWT_Security.md`](TLS_JWT_Security.md): TLS and auth
+- [`numbers.md`](numbers.md): latency numbers

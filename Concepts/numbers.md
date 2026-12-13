@@ -1,27 +1,28 @@
 # Numbers and Capacity Estimation Notes (System Design interviews)
 
+## Table of contents
+
+- [1. Number scale (zeros)](#1-number-scale-zeros)
+- [2. Data sizes](#2-data-sizes)
+- [3. Typical field sizes (for "bytes per record")](#3-typical-field-sizes-for-bytes-per-record)
+- [4. Time and peak constants](#4-time-and-peak-constants)
+- [5. Per-resource capacity (what one unit handles)](#5-per-resource-capacity-what-one-unit-handles)
+- [6. Estimation recipe, in order ⭐](#6-estimation-recipe-in-order-)
+- [7. The two formulas that tie it together](#7-the-two-formulas-that-tie-it-together)
+- [8. Latency numbers (order of magnitude) ⭐](#8-latency-numbers-order-of-magnitude-)
+- [9. Decision rules: load → architecture ⭐](#9-decision-rules-load--architecture-)
+- [10. Worked example (bit.ly style, fill in the blanks)](#10-worked-example-bitly-style-fill-in-the-blanks)
+- [11. Throughput, latency, bandwidth and Little's Law](#11-throughput-latency-bandwidth-and-littles-law)
+- [12. Related notes](#12-related-notes)
+
+---
+
 **Abbreviations**
 - **CDN:** content delivery network
 - **QPS:** queries per second
 - **RCU:** read capacity unit (DynamoDB)
 - **RPS:** requests per second
 - **WCU:** write capacity unit (DynamoDB)
-
-Back-of-envelope math for system design. Memorize orders of magnitude, not exact specs. Flow: load → QPS (queries per second) → storage / bandwidth / cache → ÷ per-unit capacity → check.
-
-## Contents
-
-1. Number scale (zeros)
-2. Data sizes
-3. Typical field sizes (bytes per record)
-4. Time and peak constants (+ how base62 works)
-5. Per-resource capacity (what one unit handles)
-6. Estimation recipe, in order (important)
-7. The two formulas that tie it together (Little's Law, utilization)
-8. Latency numbers (important)
-9. Decision rules: load → architecture (important)
-10. Worked example (bit.ly style)
-11. Throughput, latency, bandwidth and Little's Law
 
 ---
 
@@ -76,49 +77,50 @@ Back-of-envelope math for system design. Memorize orders of magnitude, not exact
 | Peak     | ≈ 2 × average       |                                |
 | base62^7 | ≈ 3.5 trillion      | short codes / IDs              |
 
-**Q:** What does base62^7 actually mean?
-
-**A:** "Base62" describes the alphabet: how many distinct symbols each character position can be. Base62 uses:
-```
-0–9  (10 digits)  +  a–z  (26 lowercase)  +  A–Z  (26 uppercase)  =  62 symbols
-```
-
-The "^7" is the length: 7 character positions. Each of the 7 positions can independently be any of the 62 symbols, so the total number of unique strings is:
-```
-62 × 62 × 62 × 62 × 62 × 62 × 62  =  62^7  ≈  3.5 trillion unique codes
-```
-
-Example: 3,009 ("three thousand nine") in both bases. Base 10:
-```
-3009  =  3×10³ + 0×10² + 0×10¹ + 9×10⁰
-      =  3000  +   0    +   0   +   9
-      =  3009
-```
-
-Base62 symbol values:
-```
-0–9  → values  0–9
-a–z  → values 10–35
-A–Z  → values 36–61
-```
-
-Convert by repeated division by 62 (collect the remainders):
-```
-3009 ÷ 62 = 48  remainder 33
-  48 ÷ 62 =  0  remainder 48
-```
-
-- Read the remainders bottom-up: 48, 33.
-- Map each value to its symbol: 48 → 'M' (A = 36, so 36 + 12 = 48 → M), and 33 → 'x' (a = 10, so 10 + 23 = 33 → x).
-- So 3009 in base62 = "Mx".
-
-Verify by decoding it back:
-```
-"Mx" = M×62¹ + x×62⁰
-     = 48×62 + 33×1
-     = 2976  + 33
-     = 3009   ✓
-```
+> [!NOTE]
+> **Q:** What does base62^7 actually mean?
+>
+> **A:** "Base62" describes the alphabet: how many distinct symbols each character position can be. Base62 uses:
+> ```
+> 0–9  (10 digits)  +  a–z  (26 lowercase)  +  A–Z  (26 uppercase)  =  62 symbols
+> ```
+>
+> The "^7" is the length: 7 character positions. Each of the 7 positions can independently be any of the 62 symbols, so the total number of unique strings is:
+> ```
+> 62 × 62 × 62 × 62 × 62 × 62 × 62  =  62^7  ≈  3.5 trillion unique codes
+> ```
+>
+> Example: 3,009 ("three thousand nine") in both bases. Base 10:
+> ```
+> 3009  =  3×10³ + 0×10² + 0×10¹ + 9×10⁰
+>       =  3000  +   0    +   0   +   9
+>       =  3009
+> ```
+>
+> Base62 symbol values:
+> ```
+> 0–9  → values  0–9
+> a–z  → values 10–35
+> A–Z  → values 36–61
+> ```
+>
+> Convert by repeated division by 62 (collect the remainders):
+> ```
+> 3009 ÷ 62 = 48  remainder 33
+>   48 ÷ 62 =  0  remainder 48
+> ```
+>
+> - Read the remainders bottom-up: 48, 33.
+> - Map each value to its symbol: 48 → 'M' (A = 36, so 36 + 12 = 48 → M), and 33 → 'x' (a = 10, so 10 + 23 = 33 → x).
+> - So 3009 in base62 = "Mx".
+>
+> Verify by decoding it back:
+> ```
+> "Mx" = M×62¹ + x×62⁰
+>      = 48×62 + 33×1
+>      = 2976  + 33
+>      = 3009   ✓
+> ```
 
 ---
 
@@ -134,7 +136,9 @@ Size each tier against these:
 
 ---
 
-## 6. Estimation recipe, in order (important)
+## 6. Estimation recipe, in order ⭐
+
+Memorize orders of magnitude, not exact specs.
 
 | # | Step          | How                                                            |
 |---|---------------|----------------------------------------------------------------|
@@ -164,7 +168,7 @@ For example:
 
 ---
 
-## 8. Latency numbers (order of magnitude) (important)
+## 8. Latency numbers (order of magnitude) ⭐
 
 | Operation                   | Latency     |
 |-----------------------------|-------------|
@@ -181,7 +185,7 @@ For example:
 
 ---
 
-## 9. Decision rules: load → architecture (important)
+## 9. Decision rules: load → architecture ⭐
 
 | Load                                 | Architecture                                                                      |
 |--------------------------------------|-----------------------------------------------------------------------------------|
@@ -236,4 +240,13 @@ same throughput, latency doubles -> twice as many in flight  -> how a slow datab
 ```
 
 - Rearranged, it gives capacity: a server that can hold 200 requests at once, at 0.1 s each, handles at most 200 / 0.1 = 2,000 req/sec.
-- **Rule:** when latency rises, work in flight rises with it, and connection pools and Lambda concurrency are where it breaks first.
+
+> [!TIP]
+> **Rule:** when latency rises, work in flight rises with it, and connection pools and Lambda concurrency are where it breaks first.
+
+---
+
+## 12. Related notes
+
+- [`AWS_Basics.md`](AWS_Basics.md): Lambda concurrency (section 6.2)
+- [`networking.md`](networking.md): where these numbers are used in a design

@@ -1,15 +1,34 @@
 # Problem Category Notes (System Design interviews)
 
+## Table of contents
+
+- [Which category is this prompt?](#which-category-is-this-prompt)
+- [1. Feed / timeline / social graph systems](#1-feed--timeline--social-graph-systems)
+- [2. Real-time messaging / chat systems](#2-real-time-messaging--chat-systems)
+- [3. Media storage / streaming / delivery systems](#3-media-storage--streaming--delivery-systems)
+- [4. Distributed storage / key-value / caching layer systems](#4-distributed-storage--key-value--caching-layer-systems)
+- [5. Search / indexing systems](#5-search--indexing-systems)
+- [6. Rate limiters / traffic control systems](#6-rate-limiters--traffic-control-systems)
+- [7. Ride-sharing / location-based systems](#7-ride-sharing--location-based-systems)
+- [8. Notification systems](#8-notification-systems)
+- [9. Payments / transactional systems](#9-payments--transactional-systems)
+- [10. URL shorteners / ID generation systems](#10-url-shorteners--id-generation-systems)
+- [11. Related notes](#11-related-notes)
+
+---
+
 **Abbreviations**
 - **CDN:** content delivery network
+
+---
+
+## Which category is this prompt?
 
 **Note:** there is no single universally agreed number of categories across prep resources (different sources propose 4, 5 or 10 buckets). What is consistent is the same recurring dozen-ish underlying **problem shapes**, just sliced differently. The 10 below are a working synthesis: useful for recognizing which techniques to reach for, not a rigid taxonomy to memorize as gospel.
 
 Recognize the **category** a prompt belongs to before designing. "Design Instagram" and "Design Twitter's timeline" are the **same** category (feed / timeline) even though the app names differ; the same core techniques apply to both.
 
-## Contents
-
-Which category is this prompt? The `#` column is the section below.
+The `#` column is the section below:
 
 | Prompt                                  | #  | Category                        | My design notes               |
 |-----------------------------------------|----|---------------------------------|-------------------------------|
@@ -53,7 +72,7 @@ Which category is this prompt? The `#` column is the section below.
 ## 4. Distributed storage / key-value / caching layer systems
 
 - **Examples:** designing a key-value store itself, a distributed file system, a Redis / Memcached-style cache **as** the system (not just a component of another design).
-- **Core techniques:** consistent hashing / hash slots (Redis Cluster, sections 2–7 of `Redis_Cache.md`), replication, quorum-based consensus, partitioning strategies, eviction policies (least recently used / least frequently used), CAP theorem (consistency, availability, partition tolerance) trade-offs.
+- **Core techniques:** consistent hashing / hash slots (Redis Cluster, sections 2–6 of `Redis_Cache.md`), replication, quorum-based consensus, partitioning strategies, eviction policies (least recently used / least frequently used), CAP theorem (consistency, availability, partition tolerance) trade-offs.
 
 ---
 
@@ -68,7 +87,7 @@ Which category is this prompt? The `#` column is the section below.
 ## 6. Rate limiters / traffic control systems
 
 - **Examples:** API rate limiting, quota enforcement, abuse / bot protection.
-- **Core techniques:** token bucket / sliding window / fixed window algorithms, distributed rate limiting (a shared counter across servers: the same coordination problem as the distributed lock in section 8.4 of `Redis_Cache.md`).
+- **Core techniques:** token bucket / sliding window / fixed window algorithms, distributed rate limiting (a shared counter across servers: the same coordination problem as the distributed lock in section 7.4 of `Redis_Cache.md`).
 - **See also:** `Designs/Rate-Limiter/` (algorithms, design, discussion notes).
 
 ---
@@ -99,4 +118,14 @@ Which category is this prompt? The `#` column is the section below.
 ## 10. URL shorteners / ID generation systems
 
 - **Examples:** bit.ly-style shorteners, distributed unique ID generation.
-- **Core techniques:** base62 encoding (section 4 of `numbers.md`), Snowflake-style distributed ID generation (section 9.4 of `databases.md`), read-heavy caching (CDN: section 9 of `networking.md`; cache stampede: section 10.7 of `Redis_Cache.md`), collision avoidance.
+- **Core techniques:** base62 encoding (section 4 of `numbers.md`), Snowflake-style distributed ID generation (section 14.4 of `databases.md`), read-heavy caching (CDN: section 9 of `networking.md`; cache stampede: section 9.7 of `Redis_Cache.md`), collision avoidance.
+
+---
+
+## 11. Related notes
+
+- [`networking.md`](networking.md): HTTP, API styles, CDN, real-time communication, load balancers
+- [`Redis_Cache.md`](Redis_Cache.md): Redis and caching
+- [`databases.md`](databases.md): replication, sharding, distributed IDs, CDC
+- [`ElasticSearch.md`](ElasticSearch.md): search and indexing
+- [`numbers.md`](numbers.md): capacity estimation and base62

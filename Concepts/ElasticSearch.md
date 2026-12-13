@@ -1,26 +1,29 @@
 # Elasticsearch Notes (System Design interviews)
 
+## Table of contents
+
+- [Cheat sheet](#cheat-sheet)
+- [1. What Elasticsearch is](#1-what-elasticsearch-is)
+- [2. Inverted index ⭐](#2-inverted-index-)
+- [3. Usage](#3-usage)
+- [4. How text becomes searchable: analysis](#4-how-text-becomes-searchable-analysis)
+	- [4.1 text vs keyword fields: a common interview point ⭐](#41-text-vs-keyword-fields-a-common-interview-point-)
+	- [4.2 Built-in analyzers](#42-built-in-analyzers)
+- [5. Relevance score: BM25](#5-relevance-score-bm25)
+- [6. A sample search request](#6-a-sample-search-request)
+- [7. Real-world flow (YouTube video search)](#7-real-world-flow-youtube-video-search)
+- [8. SDE2 topics ⭐](#8-sde2-topics-)
+- [9. CQRS (Command Query Responsibility Segregation) ⭐](#9-cqrs-command-query-responsibility-segregation-)
+- [10. Related notes](#10-related-notes)
+
+---
+
 **Abbreviations**
 - **CDC:** change data capture
 - **CQRS:** Command Query Responsibility Segregation
 - **DLQ:** dead-letter queue
 
-Search at scale with Elasticsearch, and the CQRS pattern it usually comes with.
-
-## Contents
-
-1. What Elasticsearch is (input = JSON, key terms)
-2. Inverted index (important)
-3. Usage (full-text, filters, autocomplete, logs)
-4. How text becomes searchable: analysis (analyzer stages)
-   - 4.1 text vs keyword fields (important)
-   - 4.2 Built-in analyzers
-5. Relevance score: BM25
-6. A sample search request
-7. Real-world flow (YouTube video search)
-8. SDE2 topics (important)
-9. Interview one-liner
-10. CQRS (Command Query Responsibility Segregation) (important)
+---
 
 ## Cheat sheet
 
@@ -33,7 +36,7 @@ Search at scale with Elasticsearch, and the CQRS pattern it usually comes with.
 - Query = must (scored text match) + filter (yes/no, cached, no score) + size (section 6).
 - Sync: DB → CDC (change data capture) → Kafka → indexer (idempotent upserts, version check, DLQ (dead-letter queue), backfill). Eventually consistent (~1 s) (section 8).
 - Mapping change = reindex into v2 + switch an alias → zero downtime. Deep paging → search_after (section 8).
-- CQRS = writes to a normalized write model (Postgres), reads from read models (Elasticsearch / Redis) (section 10).
+- CQRS = writes to a normalized write model (Postgres), reads from read models (Elasticsearch / Redis) (section 9).
 - **Avoid for:** primary storage, transactions, joins, read-your-own-write, small data (Postgres full-text is enough) (section 8).
 
 ---
@@ -68,7 +71,7 @@ index "logs-2026-10-24" → holds that day's log lines
 
 ---
 
-## 2. Inverted index (important)
+## 2. Inverted index ⭐
 
 Normal vs inverted:
 ```
@@ -128,7 +131,7 @@ Why the **same** analyzer runs on both sides:
 - The query "cat running" → [cat, run] → matches the stored tokens [run, cat].
 - If the query were not analyzed, "Running" would never match the stored "run".
 
-### 4.1 text vs keyword fields: a common interview point (important)
+### 4.1 text vs keyword fields: a common interview point ⭐
 
 Use case: every field you index is used in one of two ways:
 - People **search** it by words → titles, descriptions, comments → `text`.
@@ -205,13 +208,13 @@ It shows the three pieces of a typical search query:
 
 ## 7. Real-world flow (YouTube video search)
 
-- Upload service → DB (source of truth) → CDC / Kafka (section 12 of `databases.md`) → indexer → Elasticsearch index "videos" { id, title, tags, transcript, channel, views, uploaded_at, language }.
+- Upload service → DB (source of truth) → CDC / Kafka (section 17 of `databases.md`) → indexer → Elasticsearch index "videos" { id, title, tags, transcript, channel, views, uploaded_at, language }.
 - User searches "funny cat" → Search API → Elasticsearch query → ranked IDs (+ a few fields) → load full details from the DB / cache → results page.
-- Index only **searchable** fields (text, tags, filters, ranking signals), never the video bytes (those live in S3: section 7 of `databases.md`).
+- Index only **searchable** fields (text, tags, filters, ranking signals), never the video bytes (those live in S3: section 11 of `databases.md`).
 
 ---
 
-## 8. SDE2 topics (important)
+## 8. SDE2 topics ⭐
 
 1. **Not a primary DB:** no transactions, no joins (denormalize into the document), and it must be rebuildable from the source of truth.
 2. **Eventual consistency:** a new document becomes searchable after the refresh (default ~1 s), and the DB → Kafka → indexer path adds more lag. For "read my own write", read the DB.
@@ -228,13 +231,7 @@ It shows the three pieces of a typical search query:
 
 ---
 
-## 9. Interview one-liner
-
-"Elasticsearch is an open-source Lucene-based search engine (OpenSearch on AWS). The DB stays the source of truth: changes flow DB → CDC → Kafka → indexer → Elasticsearch, and the search API queries it for ranked IDs, then loads details from the DB. The trade-off is eventual consistency."
-
----
-
-## 10. CQRS (Command Query Responsibility Segregation) (important)
+## 9. CQRS (Command Query Responsibility Segregation) ⭐
 
 **Why this is here:** the Elasticsearch setup in these notes (write to Postgres → sync → search from Elasticsearch) **is** the CQRS pattern. Interviewers often say "use CQRS" for exactly this design.
 
@@ -246,7 +243,7 @@ It shows the three pieces of a typical search query:
 **Definition:** CQRS = Command Query Responsibility Segregation. Separate:
 - **Commands** (writes: create / update / delete) → a **write model**: normalized, transactional source of truth (Postgres).
 - **Queries** (reads) → one or more **read models**: copies of the data reshaped for fast reading (Elasticsearch for search, Redis for hot lookups).
-- The read model is kept up to date **from** the write model, usually through change events (CDC → Kafka: section 12 of `databases.md`).
+- The read model is kept up to date **from** the write model, usually through change events (CDC → Kafka: section 17 of `databases.md`).
 
 Example, video search:
 ```
@@ -263,3 +260,9 @@ READ:  user searches "funny cat" → query Elasticsearch only (no joins, no load
 Clarifications:
 - CQRS does not **require** two different databases: it can be separate read / write models inside one system. Postgres + Elasticsearch is just the most common large-scale form.
 - It is often mentioned with **event sourcing** (storing every change as an event), but you don't need both.
+
+---
+
+## 10. Related notes
+
+- [`databases.md`](databases.md): CDC (section 17) and how one write reaches the search index (section 18)

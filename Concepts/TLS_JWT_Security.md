@@ -1,5 +1,31 @@
 # TLS, JWT and Security Notes (System Design interviews)
 
+## Table of contents
+
+- [Cheat sheet](#cheat-sheet)
+- [1. TLS (Transport Layer Security)](#1-tls-transport-layer-security)
+	- [1.1 Core definitions: one stop for what each term is + where it is used](#11-core-definitions-one-stop-for-what-each-term-is--where-it-is-used)
+	- [1.2 Symmetric vs asymmetric encryption ⭐](#12-symmetric-vs-asymmetric-encryption-)
+	- [1.3 Hashing and password storage ⭐](#13-hashing-and-password-storage-)
+	- [1.4 Digital signature ⭐](#14-digital-signature-)
+	- [1.5 Signature vs encryption: example and FAQs](#15-signature-vs-encryption-example-and-faqs)
+	- [1.6 TLS at a glance](#16-tls-at-a-glance)
+	- [1.7 The TLS handshake: client and server ⭐](#17-the-tls-handshake-client-and-server-)
+	- [1.8 Login: sending the password and storing it ⭐](#18-login-sending-the-password-and-storing-it-)
+	- [1.9 Is password-in-TLS enough? What banks and payment apps add](#19-is-password-in-tls-enough-what-banks-and-payment-apps-add)
+	- [1.10 TLS FAQs: who does it, when, key renewal, termination ⭐](#110-tls-faqs-who-does-it-when-key-renewal-termination-)
+	- [1.11 Base64: binary data as text](#111-base64-binary-data-as-text)
+- [2. Authentication: JWT and refresh tokens](#2-authentication-jwt-and-refresh-tokens)
+	- [2.1 Authorization header + JWT (JSON Web Token) ⭐](#21-authorization-header--jwt-json-web-token-)
+	- [2.2 JWT payload: what's inside + where each value comes from](#22-jwt-payload-whats-inside--where-each-value-comes-from)
+	- [2.3 Refresh token: why it exists, how re-auth works ⭐](#23-refresh-token-why-it-exists-how-re-auth-works-)
+	- [2.4 How a JWT is issued: signup and sign-in ⭐](#24-how-a-jwt-is-issued-signup-and-sign-in-)
+	- [2.5 How a JWT is validated ⭐](#25-how-a-jwt-is-validated-)
+	- [2.6 End-to-end example: Asha signs up and pays](#26-end-to-end-example-asha-signs-up-and-pays)
+- [3. Related notes](#3-related-notes)
+
+---
+
 **Abbreviations**
 - **AES:** Advanced Encryption Standard: the symmetric cipher for all data after the handshake
 - **CA:** Certificate Authority: a trusted org that signs certificates (Let's Encrypt)
@@ -22,32 +48,7 @@
 - **TLS:** Transport Layer Security
 - **UPI:** Unified Payments Interface: India's real-time payment system
 
-TLS (Transport Layer Security), JWT (JSON Web Token) authentication and refresh tokens. Related: `networking.md` (HTTP headers = section 7, API styles = section 8, load balancers = section 11).
-
-## Contents
-
-TLS (Transport Layer Security):
-
-- 1.1 Core definitions: one stop for what each term is + where it is used
-- 1.2 Symmetric vs asymmetric (important): two kinds of encryption, why TLS needs both, cipher suite
-- 1.3 Hashing and password storage (important): SHA-256, salt, bcrypt
-- 1.4 Digital signature (important): sign / verify, who signs what
-- 1.5 Signature vs encryption: small-number example, FAQs
-- 1.6 TLS at a glance: what it is, 3 guarantees, TLS vs HTTPS
-- 1.7 The TLS handshake (important): client + server steps in plain words
-- 1.8 Login: password and storage (important): how it travels, what the DB stores, salt, how it is matched
-- 1.9 Is password-in-TLS enough?: gaps, what banks add, passwordless
-- 1.10 TLS FAQs (important): lifecycle, key renewal, who terminates TLS
-- 1.11 Reference: root CAs, key formats, Base64
-
-Authentication, JWT and refresh tokens:
-
-- 2.1 Authorization header + JWT (important): what a JWT is: structure, signing, pros / cons
-- 2.2 JWT payload: claims and where each value comes from
-- 2.3 Refresh token (important): why it exists, where both tokens are stored, silent re-auth, rotation
-- 2.4 How a JWT is issued (important): signup vs sign-in, who builds the claims
-- 2.5 How a JWT is validated (important): gateway checks, 401 vs 403, authn vs authz, full picture
-- 2.6 End-to-end example: Asha signs up, pays, token expires, signs in again
+---
 
 ## Cheat sheet
 
@@ -140,7 +141,7 @@ CERTIFICATE for api.gpay.com
   CA's signature:       a8e1…02d          ← explained in the CA entry above
 ```
 
-### 1.2 Symmetric vs asymmetric encryption (important)
+### 1.2 Symmetric vs asymmetric encryption ⭐
 
 **What:** two ways to encrypt. TLS uses **both**, each for a different job.
 
@@ -170,11 +171,12 @@ TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 
 - TLS 1.3 names are shorter (TLS_AES_128_GCM_SHA256): the key exchange is always ECDHE, so it isn't listed.
 
-**Q:** Can't a hacker steal the public key being shared?
+> [!NOTE]
+> **Q:** Can't a hacker steal the public key being shared?
+>
+> **A:** Yes, and that's fine: it's public by design. With it they can only lock a message for you or check your signatures. The real danger is a **swapped** key: an attacker in the middle sends **their** public key and pretends to be api.gpay.com. Fix = certificates signed by a CA + certificate pinning in apps (see 1.7).
 
-**A:** Yes, and that's fine: it's public by design. With it they can only lock a message for you or check your signatures. The real danger is a **swapped** key: an attacker in the middle sends **their** public key and pretends to be api.gpay.com. Fix = certificates signed by a CA + certificate pinning in apps (see 1.7).
-
-### 1.3 Hashing and password storage (important)
+### 1.3 Hashing and password storage ⭐
 
 **Hash function** = turns **any** data into a short, fixed-size fingerprint.
 - A **public**, fixed, published algorithm: not random, not secret. Server, client and attacker all get the same result.
@@ -201,7 +203,7 @@ TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 - **Slow** on purpose (~100 ms per guess) → a leaked DB can't be brute-forced at billions of guesses per second.
 - **Risk:** plain SHA-256 is far too **fast** for passwords → always bcrypt / Argon2 / scrypt.
 
-### 1.4 Digital signature (important)
+### 1.4 Digital signature ⭐
 
 A digital signature is a proof attached to a message. It shows two things: the message came from the owner of a specific private key, and nobody changed it after it was signed. It is tied to the exact content of the message. Signing is the act of creating that proof.
 
@@ -256,9 +258,10 @@ Attack:  attacker changes it to "pay 900" (hash = 5), keeps signature 16
 - Real keys are ~617 digits → working out the private key from the public one takes longer than the age of the universe.
 - The whole trick: the **private** key creates a number only it could create; the **public** key lets anyone check it, not create it.
 
-**Q:** If a signed message is plain text, won't people read the crucial details?
-
-**A:** A signature never hides anything: hiding is TLS's job. The signed message travels **inside** the TLS tunnel: outsiders see only encrypted garbage; the receiver reads it after TLS decrypts and trusts it via the signature. TLS = nobody else can **read** it. Signature = nobody could **fake** or **change** it. Rule: never put secrets in a signed-only message (a JWT carries the userId, never a password).
+> [!NOTE]
+> **Q:** If a signed message is plain text, won't people read the crucial details?
+>
+> **A:** A signature never hides anything: hiding is TLS's job. The signed message travels **inside** the TLS tunnel: outsiders see only encrypted garbage; the receiver reads it after TLS decrypts and trusts it via the signature. TLS = nobody else can **read** it. Signature = nobody could **fake** or **change** it. Rule: never put secrets in a signed-only message (a JWT carries the userId, never a password).
 
 ### 1.6 TLS at a glance
 
@@ -291,9 +294,7 @@ The 30-second version:
 2. **Handshake:** the server proves who it is (certificate) and both sides agree on a secret key.
 3. Everything after that is encrypted with that key (fast).
 
-**Interview one-liner:** "TLS encrypts and authenticates data between client and server, sitting between TCP and the app. In a handshake the server proves its identity with a certificate and both sides derive a shared key; after that all data is encrypted with it."
-
-### 1.7 The TLS handshake: client and server (important)
+### 1.7 The TLS handshake: client and server ⭐
 
 **Goal:** before any data is sent, (1) the client confirms it's the **real** server, and (2) both get the **same** secret key without ever sending it.
 
@@ -329,11 +330,12 @@ Key points:
 - Later calls on the same connection reuse the session key → no new handshake.
 - Temporary keys are deleted afterwards → old traffic stays safe even if the server's key leaks later.
 
-**Q:** What is mTLS (mutual TLS)?
+> [!NOTE]
+> **Q:** What is mTLS (mutual TLS)?
+>
+> **A:** The server **also** asks the client for a certificate → both sides prove who they are. Used service ↔ service and between our server and NPCI.
 
-**A:** The server **also** asks the client for a certificate → both sides prove who they are. Used service ↔ service and between our server and NPCI.
-
-### 1.8 Login: sending the password and storing it (important)
+### 1.8 Login: sending the password and storing it ⭐
 
 How the password travels (POST /login):
 
@@ -416,51 +418,56 @@ What banks and payment apps add:
 - **Lockout + rate limit** (closes guessing): e.g. 3 wrong tries → locked or delayed.
 - **Masking in logs** (closes gap 1): password / PIN fields removed before logging.
 
-**Q:** Why not just hash the password in the app before sending?
+> [!NOTE]
+> **Q:** Why not just hash the password in the app before sending?
+>
+> **A:** The hash would then work **as** the password: an attacker who steals it just sends the hash. The fix is to **encrypt** with the server's public key, not to hash.
+>
+> Where it's going, no password on the wire at all:
+> - **OTP login** (most Indian payment apps): a one-time code, useless after a few minutes.
+> - **Passkeys (WebAuthn):** the phone keeps a private key and **signs** a challenge from the server; the server stores only the public key → nothing to steal from the DB or the logs. (The signature idea from 1.4, used for login.)
 
-**A:** The hash would then work **as** the password: an attacker who steals it just sends the hash. The fix is to **encrypt** with the server's public key, not to hash.
+### 1.10 TLS FAQs: who does it, when, key renewal, termination ⭐
 
-Where it's going, no password on the wire at all:
-- **OTP login** (most Indian payment apps): a one-time code, useless after a few minutes.
-- **Passkeys (WebAuthn):** the phone keeps a private key and **signs** a challenge from the server; the server stores only the public key → nothing to steal from the DB or the logs. (The signature idea from 1.4, used for login.)
+> [!NOTE]
+> **Q1:** Which server handles the TCP and TLS handshakes: the backend, the API Gateway, or a dedicated service?
+>
+> **A:** **No** dedicated service: it's a **role** of whatever component sits at the **edge**.
+> - **TCP** = the OS kernel of the machine that accepts the connection.
+> - **TLS** = the TLS-terminating edge component that holds the certificate: CDN (content delivery network) edge, load balancer, reverse proxy (Nginx / Envoy) or API Gateway.
+> - **Not** the backend, because: TLS crypto costs CPU, certificates are managed in one place, and the edge must read the request to route / authenticate / rate-limit.
 
-### 1.10 TLS FAQs: who does it, when, key renewal, termination (important)
+> [!NOTE]
+> **Q2:** Is the handshake a separate call I make, or is it triggered by the first REST call?
+>
+> **A:** **Automatic** and **implicit**. App code never makes a "handshake call". When fetch() / axios / OkHttp / URLSession hits an https:// host with **no** open connection, the HTTP client opens one, runs the TLS handshake, **then** sends the request.
+> - The **first** request to a host pays the handshake cost (on top of TCP).
+> - **Later** requests **reuse** the connection (HTTP keep-alive / HTTP/2 multiplexing) → no new handshake.
+> - A new connection (idle timeout, new tab, different host) → a new handshake.
 
-**Q1:** Which server handles the TCP and TLS handshakes: the backend, the API Gateway, or a dedicated service?
+> [!NOTE]
+> **Q3:** The session key must expire at some point. How is it renewed?
+>
+> **A:** It is **temporary** and tied to the **connection**. It's usually not "renewed": it's **replaced**:
+> - New connection → new handshake → **new** session key. (The normal case; the old key is thrown away when the connection closes.)
+> - Long-lived connections (WebSocket, gRPC streams): TLS 1.3 KeyUpdate rotates the keys **in place**, with no reconnect. Servers also recycle connections after some time / data volume.
+> - Session resumption: the server hands out a **session ticket**; on reconnect the client presents it, skips the full handshake, and still derives a **fresh** key. (0-RTT = data in the first flight; has replay caveats.)
+> - Don't confuse it with the **certificate**: that lasts months (Let's Encrypt ~90 days) and is renewed by ops / automation, **not** per connection.
 
-**A:** **No** dedicated service: it's a **role** of whatever component sits at the **edge**.
-- **TCP** = the OS kernel of the machine that accepts the connection.
-- **TLS** = the TLS-terminating edge component that holds the certificate: CDN (content delivery network) edge, load balancer, reverse proxy (Nginx / Envoy) or API Gateway.
-- **Not** the backend, because: TLS crypto costs CPU, certificates are managed in one place, and the edge must read the request to route / authenticate / rate-limit.
-
-**Q2:** Is the handshake a separate call I make, or is it triggered by the first REST call?
-
-**A:** **Automatic** and **implicit**. App code never makes a "handshake call". When fetch() / axios / OkHttp / URLSession hits an https:// host with **no** open connection, the HTTP client opens one, runs the TLS handshake, **then** sends the request.
-- The **first** request to a host pays the handshake cost (on top of TCP).
-- **Later** requests **reuse** the connection (HTTP keep-alive / HTTP/2 multiplexing) → no new handshake.
-- A new connection (idle timeout, new tab, different host) → a new handshake.
-
-**Q3:** The session key must expire at some point. How is it renewed?
-
-**A:** It is **temporary** and tied to the **connection**. It's usually not "renewed": it's **replaced**:
-- New connection → new handshake → **new** session key. (The normal case; the old key is thrown away when the connection closes.)
-- Long-lived connections (WebSocket, gRPC streams): TLS 1.3 KeyUpdate rotates the keys **in place**, with no reconnect. Servers also recycle connections after some time / data volume.
-- Session resumption: the server hands out a **session ticket**; on reconnect the client presents it, skips the full handshake, and still derives a **fresh** key. (0-RTT = data in the first flight; has replay caveats.)
-- Don't confuse it with the **certificate**: that lasts months (Let's Encrypt ~90 days) and is renewed by ops / automation, **not** per connection.
-
-**Q4:** Does decryption happen at the API Gateway so the backend servers can read the data?
-
-**A:** **Yes**: TLS is normally **terminated** at the edge (load balancer / API Gateway). It decrypts there so it can read the path + headers, check the JWT (see section 2.5), and route.
-```
-Client ══TLS══▶ LB / API Gateway ──(plain HTTP or re-encrypted)──▶ Backend services
-                  decrypts here
-```
-
-Two patterns for the internal hop:
-- **TLS termination:** plain HTTP inside the private network → simple and fast, but anyone inside the network can read traffic. OK when the network is trusted.
-- **Re-encrypt / mTLS:** encrypted **again** from the gateway to the services (often mutual TLS) → safer; needed for PCI (payment card) / HIPAA (health data) / zero-trust. A service mesh (Istio) automates it.
-- Backend services read plaintext either way (from the gateway, or by decrypting themselves).
-- **Risk:** past the termination point the password is plaintext → never log the login request body.
+> [!NOTE]
+> **Q4:** Does decryption happen at the API Gateway so the backend servers can read the data?
+>
+> **A:** **Yes**: TLS is normally **terminated** at the edge (load balancer / API Gateway). It decrypts there so it can read the path + headers, check the JWT (see section 2.5), and route.
+> ```
+> Client ══TLS══▶ LB / API Gateway ──(plain HTTP or re-encrypted)──▶ Backend services
+>                   decrypts here
+> ```
+>
+> Two patterns for the internal hop:
+> - **TLS termination:** plain HTTP inside the private network → simple and fast, but anyone inside the network can read traffic. OK when the network is trusted.
+> - **Re-encrypt / mTLS:** encrypted **again** from the gateway to the services (often mutual TLS) → safer; needed for PCI (payment card) / HIPAA (health data) / zero-trust. A service mesh (Istio) automates it.
+> - Backend services read plaintext either way (from the gateway, or by decrypting themselves).
+> - **Risk:** past the termination point the password is plaintext → never log the login request body.
 
 Lifecycle summary (login call):
 ```
@@ -469,48 +476,7 @@ Next API call, same connection:     just the encrypted HTTP request — NO hands
 Connection dropped / idle too long: new handshake (faster with a session ticket)
 ```
 
-**Interview one-liner:** "The TLS handshake runs automatically when the HTTP client opens a connection, before the first request. The session key lives only as long as that connection; later requests reuse it via keep-alive. TLS terminates at the load balancer / gateway, which decrypts so it can check the JWT and route. Internal hops are plain HTTP in a trusted network, or re-encrypted with mTLS in zero-trust."
-
-### 1.11 Reference: root CAs, key formats, Base64
-
-Example root CAs (in every device's trust store, ~100–200 of them):
-- **DigiCert:** a major commercial CA (absorbed VeriSign / Symantec).
-- **Let's Encrypt (ISRG Root X1):** free, automated; a huge share of the web.
-- GlobalSign, Sectigo (ex-Comodo), GoDaddy, Entrust, IdenTrust, Baltimore CyberTrust.
-- Big tech run their own: Amazon Root CA (AWS), Google Trust Services, Apple, Microsoft.
-- See them on a Mac: Keychain Access → "System Roots".
-
-Public key (shared openly; goes in the certificate; shorter):
-```
------BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3f8kZ2p...
-...aB9cX2mQ1wE7rT4yU6iO8pA5sD3fG2hJ1kL0zX9cV7bN5m==
------END PUBLIC KEY-----
-```
-
-Private key (**secret**: never leaves the server; longer, holds extra secret values):
-```
------BEGIN PRIVATE KEY-----
-MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDd...
-...kR2bHq8yD4fG2hJ1kL0zX9cV7bN5mQ==
------END PRIVATE KEY-----
-```
-
-SSH key (the same idea, a different format):
-```
-Public (one line):  ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQC7vbq... user@host
-Private:            -----BEGIN OPENSSH PRIVATE KEY-----   (a block of base64)
-```
-
-**How keys are made:** a keygen algorithm (e.g. RSA) picks two large random primes and derives a linked key pair: what the public key encrypts, only the private key decrypts (and vice versa).
-```
-openssl genrsa -out private.pem 2048
-openssl rsa -in private.pem -pubout -out public.pem
-```
-
-Structure: keys are really large **numbers**.
-- Public = (modulus n, public exponent e ≈ 65537).
-- Private = (modulus n, private exponent d) + the secret primes → that's why it's longer.
+### 1.11 Base64: binary data as text
 
 **Base64:** a way to represent **binary** data as plain **text** using 64 characters: A–Z a–z 0–9 + / (plus "=" padding).
 - Every 3 bytes → 4 text characters (~33% bigger).
@@ -527,7 +493,7 @@ Authentication vs authorization:
 - **Authorization** = "what may you do?" (ownership, role, limits) → fails with 403.
 - The gateway authenticates once; each service authorizes per resource. This section is mostly about authentication.
 
-### 2.1 Authorization header + JWT (JSON Web Token) (important)
+### 2.1 Authorization header + JWT (JSON Web Token) ⭐
 
 **Authorization header** = how the client proves **who** it is on every request:
 ```
@@ -579,7 +545,7 @@ Rules:
 - **No** secrets: the payload is readable by anyone (signed, not encrypted).
 - Role changes are **stale** until `exp` → one more reason for short expiry.
 
-### 2.3 Refresh token: why it exists, how re-auth works (important)
+### 2.3 Refresh token: why it exists, how re-auth works ⭐
 
 **Problem:** a JWT can't be revoked → it must be **short-lived** (5–15 min). But users can't re-type a password every 15 min. **Fix:** two tokens.
 
@@ -621,7 +587,7 @@ Risks:
 - **WebSocket handshake** can't set custom headers from a browser → the token goes in the query string or the first message (matters for the WhatsApp design).
 - **Need instant revocation of access tokens?** Keep a blocklist of token ids in Redis (adds back a bit of state).
 
-### 2.4 How a JWT is issued: signup and sign-in (important)
+### 2.4 How a JWT is issued: signup and sign-in ⭐
 
 **Who issues it:** **only** a **server** issues it, never a client library (a client could forge any user). The signing key never leaves the auth server. **Issuer** = the Auth Service: your own (POST /login) or managed (Auth0, Firebase Auth, Cognito, Okta, Keycloak, Google sign-in).
 
@@ -646,9 +612,7 @@ How the server generates it (signup / sign-in):
 
 - "Sign in with Google" (OAuth2 / OIDC, OpenID Connect): the user authenticates with Google's auth server; your backend verifies Google's signature, and often then issues its own token.
 
-**Interview one-liner:** "The client only sends credentials. The auth service verifies them, builds the claims itself from its user DB and its own clock (sub, role, exp, iss), and signs with its private key; the client can't influence the payload, so the signature proves the claims are trustworthy."
-
-### 2.5 How a JWT is validated (important)
+### 2.5 How a JWT is validated ⭐
 
 How it is validated (at the API Gateway, with no network call):
 1. Split the token on "." → header, payload, signature.
@@ -691,8 +655,6 @@ Client            Auth Service           API GATEWAY                 Backend Ser
 - The gateway only authenticates ("is this token valid?"); each service then authorizes ("may this user edit post 123?") using the user id + roles from the token.
 - Services trust X-User-Id only if they are reachable **only** through the gateway (private network / mTLS). Zero-trust alternative: each service re-verifies the JWT itself with the **public** key (RS256): safer, more code.
 
-**Interview one-liner:** "The gateway validates the JWT with the Auth Service's public key and the expiry, reads 'sub', and forwards the userId: no DB call, so nothing about access tokens is stored on the server."
-
 ### 2.6 End-to-end example: Asha signs up and pays
 
 The timeline:
@@ -709,4 +671,8 @@ Next day  refresh token expired or revoked → app asks for the password / one-t
             → POST /login → password matches the stored hash → NEW JWT, still "sub":"u_42".
 ```
 
-**Interview one-liner:** "The Auth Service signs a JWT with the userId in 'sub' at signup and at every sign-in; the app keeps it and sends it on each call. The gateway validates it with the public key and the expiry, reads 'sub' and forwards the userId. The server stores no access tokens, only refresh-token hashes."
+---
+
+## 3. Related notes
+
+- [`networking.md`](networking.md): HTTP headers (section 7), API styles (section 8), load balancers (section 11)

@@ -506,7 +506,7 @@ THE DESIGN ON ONE PAGE — revise this first
       ✅ Fix: txId = time + LOGICAL shard + counter (Snowflake / Instagram style). Logical shard = hash(userId) % 8192,
          fixed forever; a mapping table says which node holds each logical shard.
       Result: Any txId routes straight to its shard, and adding nodes never breaks old txIds.
-      See: Concepts/databases.md 9.3 (logical shards), 9.4 (distributed ID generation)
+      See: Concepts/databases.md 14.3 (logical shards), 14.4 (distributed ID generation)
 
     (20) Used Kafka terms for Postgres replication
       Mistake: "min ISR, acks = all" for the Payments DB.
@@ -522,4 +522,4 @@ THE DESIGN ON ONE PAGE — revise this first
          Example: N = 3, W = 2 → one node can be down and writes still succeed, with every acknowledged write on 2 machines.
       - Same idea, different names: Kafka acks = all waits for all IN-SYNC replicas (the ISR) with min.insync.replicas as the
          floor; Postgres uses ANY k of the standbys; Cassandra uses the QUORUM consistency level.
-      See: Concepts/databases.md §8.1 (strong consistency vs fault tolerance, quorum)
+      See: Concepts/databases.md §13.1 (strong consistency vs fault tolerance, quorum)

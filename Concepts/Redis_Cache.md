@@ -1,5 +1,39 @@
 # Redis and Caching Notes (System Design interviews)
 
+## Table of contents
+
+- [Cheat sheet](#cheat-sheet)
+
+Redis basics:
+- [1. Data types + operations](#1-data-types--operations)
+	- [1.2 KEYS * vs SCAN ⭐](#12-keys--vs-scan-)
+
+Redis Cluster (scaling beyond one node):
+- [2. The problem it solves](#2-the-problem-it-solves)
+- [3. What is a slot? ⭐](#3-what-is-a-slot-)
+	- [3.3 Why slots, and not hashing straight to nodes? ⭐](#33-why-slots-and-not-hashing-straight-to-nodes-)
+	- [3.5 Adding or removing a node ⭐](#35-adding-or-removing-a-node-)
+- [4. Multi-key operations: the sharp edge](#4-multi-key-operations-the-sharp-edge)
+- [5. Gossip protocol](#5-gossip-protocol)
+- [6. Failover: how Redis Cluster handles node failure ⭐](#6-failover-how-redis-cluster-handles-node-failure-)
+
+Redis in system design (how Redis is used as a component):
+- [7. Redis in system design: where it sits and the roles it plays](#7-redis-in-system-design-where-it-sits-and-the-roles-it-plays)
+	- [7.4 Distributed lock with Redis ⭐](#74-distributed-lock-with-redis-)
+
+Key terms:
+- [8. Key terms: throughput, stream, batch](#8-key-terms-throughput-stream-batch)
+
+Caching:
+- [9. Caching (hit vs miss)](#9-caching-hit-vs-miss)
+	- [9.1 Caching strategies: how data gets written and read ⭐](#91-caching-strategies-how-data-gets-written-and-read-)
+	- [9.3 How the cache is updated when the DB is written: industry patterns ⭐](#93-how-the-cache-is-updated-when-the-db-is-written-industry-patterns-)
+	- [9.7 Cache stampede (thundering herd) ⭐](#97-cache-stampede-thundering-herd-)
+
+- [10. Related notes](#10-related-notes)
+
+---
+
 **Abbreviations**
 - **AOF:** Append-Only File (Redis's write log for persistence)
 - **CDC:** change data capture (reading the DB's own change log)
@@ -13,58 +47,7 @@
 - **RDB:** Redis Database (a point-in-time snapshot for persistence)
 - **TTL:** time to live (auto-expiry)
 
-Redis = the caching database software. A key-value pair store | single-threaded | stores data in RAM (random access memory) → very fast, <1 ms. This file also holds the general caching notes (section 10). Related: `databases.md`, `Kafka.md`, `networking.md`.
-
-## Contents
-
-Redis basics:
-
-1. Data types + operations
-   - 1.1 Keys and TTL (time to live)
-   - 1.2 KEYS * vs SCAN (important)
-   - 1.3 String
-   - 1.4 Hash
-   - 1.5 Set
-   - 1.6 List
-   - 1.7 Sorted set (ZSet)
-
-Redis Cluster (scaling beyond one node):
-
-2. The problem it solves
-3. What is a slot? (important)
-   - 3.1 How a key reaches its node: two separate steps
-   - 3.2 How slot ranges are assigned to nodes
-   - 3.3 Why slots, and not hashing straight to nodes? (important)
-   - 3.4 Where the slot → node mapping is kept
-   - 3.5 Adding or removing a node (resharding) (important)
-4. Multi-key operations and hash tags
-5. Gossip protocol
-6. Failover: how Redis Cluster handles node failure (important)
-7. One-line summary (cluster)
-
-Redis in system design (how Redis is used as a component):
-
-8. Redis in system design: where it sits and the roles it plays
-   - 8.1 How Redis is added as a component
-   - 8.2 Roles Redis plays in a design
-   - 8.3 Redis beyond the basic structures (Pub/Sub, Streams, HyperLogLog, Bitmap, Geo, Bloom filter)
-   - 8.4 Distributed lock with Redis (important)
-   - 8.5 When to use Redis, and when not
-
-Key terms:
-
-9. Key terms: throughput, stream, batch
-
-Caching:
-
-10. Caching (hit vs miss)
-    - 10.1 Caching strategies: cache-aside, read-through, write-through, write-behind (important)
-    - 10.2 Eviction policies: LRU, LFU, TTL, FIFO, LIFO
-    - 10.3 How the cache is updated when the DB is written: industry patterns (important)
-    - 10.4 Cache invalidation: "the hard problem"
-    - 10.5 Cache penetration
-    - 10.6 Cache avalanche
-    - 10.7 Cache stampede (thundering herd): problem, single-flight lock, lock pitfalls, TL;DR (important)
+---
 
 ## Cheat sheet
 
@@ -93,7 +76,7 @@ Which type? (section 1):
 - Keys: EXISTS, DEL, EXPIRE key 60, TTL key. Avoid KEYS in prod (slow) → use SCAN (1.2).
 - Distributed lock = `SET lock:1 "x" NX EX 10` (NX = Not eXists, set only if absent; EX = EXpire in seconds).
 
-Cluster (sections 2–7):
+Cluster (sections 2–6):
 - Slot = CRC16(key) % 16384 (CRC16 = Cyclic Redundancy Check, a 16-bit hash function; fixed forever: **one** hash, permanent per key). Slot → node = a stored **topology table** lookup, not a 2nd hash.
 - Scaling = **migrate** slot ranges to a new node (`redis-cli --cluster reshard`, live). Never add slots.
 - Why a table, not slot % node_count: node_count changes on every scale → nearly all data would move.
@@ -107,13 +90,13 @@ Sharding vs replication:
 - Replication (per shard) = copies of one shard → read throughput for **that** shard + failover. Replica count is a per-shard choice.
 - Hot keys (celebrity) can't be predicted by hashing → (1) monitor and add replicas to the hot node, or (2) isolate known-hot keys into their own heavily replicated cache tier.
 
-Redis in system design (section 8):
+Redis in system design (section 7):
 - Sits **beside** stateless app servers as a shared in-memory layer; the DB stays the source of truth. If Redis is down → fall back to the DB (rate-limited).
 - Roles: cache · sessions · rate limiter · leaderboard · distributed lock · counters · queue (LIST / Streams) · Pub/Sub fan-out · unique counts (SET / HyperLogLog) · geo.
 - Beyond basics: Pub/Sub = fire-and-forget, not stored · Streams = persisted log + consumer groups + acks · HyperLogLog = approximate unique count in ~12 KB · Bitmap = 1 bit per user · Bloom filter = "definitely not / maybe present".
 - Lock: `SET lock:<key> <token> NX EX 10`; release via atomic Lua only if the token matches. Failover can give **two** holders → fine for efficiency, **not** for money / inventory (use DB transactions).
 
-Caching (section 10):
+Caching (section 9):
 - Strategies: cache-aside (the app loads on a miss) · read-through (the cache loads on a miss) · write-through (sync to the DB, consistent, slower writes) · write-behind (async batch to the DB, fast, can **lose** data on a crash).
 - Eviction: LRU (default choice) · LFU (long-term popular) · TTL (bounds staleness) · FIFO / LIFO.
 - Penetration = keys that exist nowhere → cache null with a short TTL, or a Bloom filter. Avalanche = many keys expire together → jitter the TTLs + an HA cache.
@@ -121,7 +104,7 @@ Caching (section 10):
 - The Redis lock is best-effort efficiency, **not** correctness → money / strict exclusion = the DB's own transactions.
 - Update on a DB write: write the DB, then **delete** the cache key (+ TTL as a safety net); at scale CDC / commit-log tailing → Kafka → invalidate (Facebook memcache, LinkedIn Databus).
 
-Key terms (section 9):
+Key terms (section 8):
 - Throughput = volume per unit time (events/sec); latency = the time for **one** request. Batch = process later in one go. Stream = a continuous, real-time, retained log.
 
 ---
@@ -137,7 +120,7 @@ EXPIRE key 60           → auto-delete after 60 sec
 TTL key                 → seconds left before expiry
 ```
 
-### 1.2 KEYS * vs SCAN (important)
+### 1.2 KEYS * vs SCAN ⭐
 
 **Why it matters:** Redis runs commands on **one** thread, so a single long command freezes every other client.
 
@@ -184,8 +167,6 @@ Risks of SCAN:
 - The same key can come back **more than once** → dedupe in your code (e.g. collect into a set).
 - In Redis Cluster, SCAN covers **one** node only → run it on every primary.
 - It is still O(N) overall: it just spreads the work out. Don't scan in a hot request path.
-
-**Interview one-liner:** "KEYS is O(N) in one blocking call, which stalls a single-threaded Redis. SCAN walks the keyspace with a cursor in small batches, so I use SCAN in production and handle duplicates."
 
 ### 1.3 String: caching values, counters
 
@@ -264,7 +245,7 @@ A single Redis instance is capped by **one** machine's RAM (storage) and **one**
 
 ---
 
-## 3. What is a slot? (important)
+## 3. What is a slot? ⭐
 
 **Definition:** a slot is a virtual, numbered bucket that keys are grouped into. A Redis Cluster **always** has exactly 16,384 slots, numbered 0–16383.
 - **Fixed** forever: the slot count is the same whether you run 3 nodes or 60. It is **not** a storage limit and **not** the node count.
@@ -298,7 +279,7 @@ Done **once** at setup, by simple arithmetic (not hashing): an admin (or `redis-
 - The default setup gives each node **one** continuous range. After resharding a node can own several separate ranges: the only rule is that every slot is owned by exactly **one** primary node.
 - The assignment is **not** permanent: it changes only when you **deliberately** add / remove a node and reshard (3.5). Key → slot never changes; only slot → node ownership does.
 
-### 3.3 Why slots, and not hashing straight to nodes? (important)
+### 3.3 Why slots, and not hashing straight to nodes? ⭐
 
 The obvious way is `node = hash(key) % number_of_nodes`, and it breaks the moment you add a node. The node count is **inside** the formula, so going from 3 → 4 nodes changes the answer for almost every key. Example with hash values 1–12:
 ```
@@ -350,7 +331,7 @@ slot 10923 → Node C
 - **How it is used:** a node gets a command → computes the key's slot → looks up its **own** copy → serves it if it owns the slot, otherwise replies "MOVED → Node X".
 - See it yourself: `CLUSTER SLOTS` / `CLUSTER NODES`.
 
-### 3.5 Adding or removing a node (important)
+### 3.5 Adding or removing a node ⭐
 
 You **never** add or remove slots (always 16,384). You **move** existing slot ranges between nodes: this is called **resharding**.
 
@@ -390,7 +371,7 @@ Every node talks directly to every **other** node (peer-to-peer) with periodic P
 
 ---
 
-## 6. Failover: how Redis Cluster handles node failure (important)
+## 6. Failover: how Redis Cluster handles node failure ⭐
 
 Node A (primary, owns slots 0-5460) + replica A1 (a continuously synced copy). Node A crashes:
 1. The gossip protocol detects missed pings from A.
@@ -426,15 +407,9 @@ Other operations:
 
 ---
 
-## 7. One-line summary (cluster)
+## 7. Redis in system design: where it sits and the roles it plays
 
-**Interview one-liner:** "Redis Cluster fixes a key to one of 16,384 slots via a single hash (CRC16 % 16384, permanent for that key), and a separately-stored topology table maps each slot range to the node currently responsible for it. Scaling means migrating slot **ranges** to new nodes, never creating new slots. Nodes gossip peer-to-peer with no central coordinator, replicas per shard give read-scaling + quorum-based automatic failover, and cluster-aware clients handle all the routing transparently via the MOVED redirect mechanism."
-
----
-
-## 8. Redis in system design: where it sits and the roles it plays
-
-### 8.1 How Redis is added as a component
+### 7.1 How Redis is added as a component
 
 Redis sits **beside** the application servers as a shared, very fast, in-memory layer. The app servers stay **stateless**; anything they must share (cache, sessions, counters, locks) goes into Redis so **any** server can serve **any** request:
 ```
@@ -448,14 +423,14 @@ Client → DNS → Load Balancer → API Gateway → App servers (stateless)
 
 - App servers talk to Redis over the network (TCP, Transmission Control Protocol) through a client library with a connection pool.
 - The DB stays the **source of truth**. Redis can lose recent writes on a failover (async replication), so critical data must also live in the DB.
-- Growth path: single node → primary + replicas with Sentinel (auto-failover) → Cluster (sharding via 16,384 slots, sections 2–7). On AWS: ElastiCache.
+- Growth path: single node → primary + replicas with Sentinel (auto-failover) → Cluster (sharding via 16,384 slots, sections 2–6). On AWS: ElastiCache.
 - What to say in an interview: **what** you store, the **key** design (e.g. user:{id}), the TTL, what happens on a **miss**, and what happens if Redis is **down** (fall back to the DB, and rate-limit the fallback so the DB is not flattened).
 
-### 8.2 Roles Redis plays in a design
+### 7.2 Roles Redis plays in a design
 
 | Role                  | Redis feature              | Typical use                                          |
 |-----------------------|----------------------------|------------------------------------------------------|
-| Cache                 | STRING / HASH + TTL        | Cache-aside in front of the DB (details: section 10) |
+| Cache                 | STRING / HASH + TTL        | Cache-aside in front of the DB (details: section 9)  |
 | Session store         | HASH / STRING + TTL        | Any stateless app server can read the login session  |
 | Rate limiter          | STRING INCR+EXPIRE / ZSET  | Atomic counter per user / IP per window              |
 | Leaderboard / ranking | SORTED SET                 | ZADD + ZREVRANGE gives top-N instantly               |
@@ -466,9 +441,7 @@ Client → DNS → Load Balancer → API Gateway → App servers (stateless)
 | Unique / membership   | SET (HyperLogLog if huge)  | Unique visitors, "already seen" checks               |
 | Nearby search         | GEO (on a sorted set)      | Nearest drivers / restaurants                        |
 
-**Interview one-liner:** "Redis is the fast shared-state layer next to stateless servers (cache, sessions, counters, locks, rankings and light messaging), while the DB remains the durable source of truth."
-
-### 8.3 Redis beyond the basic structures
+### 7.3 Redis beyond the basic structures
 
 - **Pub/Sub** (`PUBLISH` / `SUBSCRIBE`): fire-and-forget broadcast. **Not** stored: a subscriber that is offline misses the message. Use: chat fan-out across servers, cache-invalidation signals, "lock released" wake-ups.
 - **Streams** (`XADD` / `XREADGROUP` / `XACK`): an append-only log kept in Redis, with consumer groups and acks, so messages persist and can be replayed or retried. A lighter Kafka for modest scale: job queues with retries, small event pipelines.
@@ -478,7 +451,7 @@ Client → DNS → Load Balancer → API Gateway → App servers (stateless)
 
 See also: the Redis GEO deep dive (geohash, nearby search, sorted set as the index, sharding by city) in section 4 of `Designs/Uber/Uber-notes.txt`.
 
-### 8.4 Distributed lock with Redis (important)
+### 7.4 Distributed lock with Redis ⭐
 
 **Why:** a local mutex only protects threads inside **one** server. When many servers must agree that only **one** does something (run a cron job, refill a hot key, process an order once), the lock must live somewhere they all share: Redis, which is single-threaded, so each command is atomic.
 
@@ -504,16 +477,16 @@ Risks, where it still breaks:
 When to use:
 - **Use for efficiency locks:** avoid duplicate work: single-flight on a hot key (cache stampede), a job that must run on one server, de-duplicating a request.
 - **Avoid for correctness locks:** money, inventory, anything where two holders = wrong data → use the DB's own transactions / optimistic locking (version column), or a fencing token checked by the resource.
-- Worked example with numbers (1000 requests, 5 servers): see section 10.7, cache stampede.
+- Worked example with numbers (1000 requests, 5 servers): see section 9.7, cache stampede.
 
-### 8.5 When to use Redis, and when not
+### 7.5 When to use Redis, and when not
 
 - **Use for:** low-latency shared state, counters, ephemeral data with TTL, rankings, rate limits, locks, light messaging.
 - **Avoid for:** the only copy of critical data (can lose writes on failover) · data bigger than RAM · complex queries / joins / transactions across tables.
 
 ---
 
-## 9. Key terms: throughput, stream, batch
+## 8. Key terms: throughput, stream, batch
 
 **High throughput:** volume handled per unit time ("how many per second?", e.g. millions of events/sec).
 - Different from latency (the time per **one** request).
@@ -538,12 +511,12 @@ Batch  → data held until the batch job processes it, then handled per the job
 
 ---
 
-## 10. Caching (hit vs miss)
+## 9. Caching (hit vs miss)
 
 - **Cache hit:** the data was found in the cache and returned immediately.
 - **Cache miss:** the data wasn't in the cache, so the system must fetch it from the original source (the database).
 
-### 10.1 Caching strategies: how data gets written and read (important)
+### 9.1 Caching strategies: how data gets written and read ⭐
 
 - **Read-through** = a strategy for **reads** only. It says nothing about writes.
 - **Write-through** = a strategy for **writes** only. It says nothing about reads.
@@ -569,7 +542,7 @@ Batch  → data held until the batch job processes it, then handled per the job
 - **Risk:** data loss if the cache crashes before it flushes; the DB lags behind the cache, so anything reading the DB sees old data; the flusher adds ordering and retry complexity.
 - **Use for:** write-heavy workloads where throughput matters more than durability (analytics counters, view counts, likes).
 
-### 10.2 Eviction policies: what to remove when the cache is full
+### 9.2 Eviction policies: what to remove when the cache is full
 
 - **LRU (least recently used)** evicts the item that hasn't been accessed for the longest time. It assumes recently used data will be used again soon. This is the default choice for most general-purpose caches, because access patterns usually have temporal locality.
 - **LFU (least frequently used)** evicts the item with the fewest total accesses. Better than LRU when some items are consistently popular over long periods, but it adapts poorly to changing trends (an item popular yesterday may resist eviction even if no longer accessed).
@@ -577,7 +550,7 @@ Batch  → data held until the batch job processes it, then handled per the job
 - **FIFO (first in, first out)** evicts the **oldest** inserted item, regardless of how often it is used.
 - **LIFO (last in, first out)** evicts the **newest** inserted item: rarely useful for caches.
 
-### 10.3 How the cache is updated when the DB is written: industry patterns (important)
+### 9.3 How the cache is updated when the DB is written: industry patterns ⭐
 
 **Problem:** the cache and the DB are two separate stores. Cache-aside and read-through only **load** data on a miss: they never notice a DB write. So every system needs a way to make the cache catch up (CDC = change data capture, i.e. reading the DB's own change log).
 
@@ -615,23 +588,21 @@ Practices common to all of them:
 - Accept eventual consistency; use leases or versioned keys (product:42:v7) when stale reads are not acceptable.
 - Do not cache data that must always be exact (balances, inventory): read it from the DB.
 
-**Interview one-liner:** "On a write I update the database and then delete the cache key, with a TTL as a safety net. At scale I add a durable invalidation stream (CDC from the DB log through Kafka, or a daemon reading the commit log like Facebook's), so a failed delete cannot leave stale data forever."
+### 9.4 Cache invalidation: "the hard problem"
 
-### 10.4 Cache invalidation: "the hard problem"
+Sections 9.5–9.7 cover the three classic ways a cache fails its database: penetration, avalanche and stampede.
 
-Sections 10.5–10.7 cover the three classic ways a cache fails its database: penetration, avalanche and stampede.
-
-### 10.5 Cache penetration
+### 9.5 Cache penetration
 
 Requests for data that doesn't exist anywhere: every request misses the cache **and** finds nothing in the database, so the cache never helps.
 - **Solution:** cache the "not found" result as a null value with a short TTL, or use a Bloom filter to quickly reject keys that definitely don't exist.
 
-### 10.6 Cache avalanche
+### 9.6 Cache avalanche
 
 A large number of cached entries expire at the same time (or the cache cluster goes down), causing a sudden flood of requests to hit the database all at once, potentially crashing it.
 - **Solution:** add randomized jitter to TTLs so entries expire at staggered times, and use a highly available cache cluster.
 
-### 10.7 Cache stampede (thundering herd) (important)
+### 9.7 Cache stampede (thundering herd) ⭐
 
 **Problem:** a very popular key expires → thousands of concurrent requests all **miss** at once → all rush to the DB for the **same** value. Example: 5 servers × 200 threads = 1000 requests | DB pool = 100 connections (20 per server) | query = 50 ms.
 - The DB runs queries in parallel only up to its connection pool (100); the rest queue.
@@ -648,10 +619,10 @@ SET lock:<key> <token> NX EX 10        (NX = only one winner; Redis is single-th
 - **Distributed lock** (shared Redis) → 1 query **total** → 1000 collapses to 1.
 - Also: proactively refresh hot keys before they expire, and **stale-while-revalidate** (serve the old value instantly while one request refreshes it in the background).
 
-Risks, the lock pitfalls (where SDE2 is tested; the full rules + the Lua release script are in 8.4):
+Risks, the lock pitfalls (where SDE2 is tested; the full rules + the Lua release script are in 7.4):
 - **Deadlock** → the lock **must** have a TTL, else a crashed winner blocks everyone forever.
 - **Premature expiry** → a query slower than the lock TTL = two winners → release only with your own unique token (atomic Lua).
-- It is best-effort **efficiency**, not correctness: money / strict exclusion → the DB's own transactions (8.4).
+- It is best-effort **efficiency**, not correctness: money / strict exclusion → the DB's own transactions (7.4).
 
 How the 999 losers get the value:
 - **Poll-and-retry:** sleep → recheck the cache (simple, most common; tune the sleep: too short wastes calls, too long adds latency).
@@ -668,4 +639,10 @@ The result:
 | Latency for the 1000     | Seconds → timeouts  | ~50 ms (then instant) |
 | Outcome                  | Cascading crash     | Smooth                |
 
-**Interview one-liner:** "The DB runs queries concurrently up to its pool limit, then queues the rest. A stampede spikes 0→N instantly, exhausts the pool, and triggers a retry storm that cascades. I coalesce with a distributed lock so 1 query hits the DB while the others read the value it caches; a TTL prevents deadlock, and a fencing token prevents wrong-lock deletion."
+---
+
+## 10. Related notes
+
+- [`databases.md`](databases.md): the database behind the cache: replication, sharding
+- [`Kafka.md`](Kafka.md): durable messaging with replay
+- [`networking.md`](networking.md): CDN caching at the network edge (section 9)

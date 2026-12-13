@@ -24,12 +24,13 @@ My HLD (system design) notes for SDE 2 interviews. This file gives every new ses
 | `networking.md`       | approach, HTTP, REST / GraphQL / gRPC, CDN (section 9), SSE / WebSocket / WebRTC, load balancer, API gateway |
 | `databases.md`        | ACID, WAL, indexes, SQL vs NoSQL, DynamoDB, S3, replication, sharding, IDs, 2PC, CDC, geohash, SQL querying  |
 | `Cassandra.md`        | wide-column stores: partition / sort keys, replication, consistency, Cassandra vs DynamoDB                   |
-| `Redis_Cache.md`      | Redis types, cluster, Redis in system design, distributed locks, caching (section 10)                        |
+| `Redis_Cache.md`      | Redis types, cluster, Redis in system design, distributed locks, caching (section 9)                         |
 | `Kafka.md`            | partitions, consumer groups, durability, delivery guarantees, idempotency, Kafka vs SQS / SNS                |
-| `Amazon_SQS.md`       | SQS lifecycle, visibility timeout, Standard vs FIFO, DLQ, idempotency (SNS still to be added)                |
+| `AWS_SQS.md`          | SQS lifecycle, visibility timeout, Standard vs FIFO, DLQ, idempotency (SNS still to be added)                |
 | `ElasticSearch.md`    | inverted index, analysis, relevance, keeping search in sync, CQRS                                            |
 | `TLS_JWT_Security.md` | crypto definitions, TLS handshake, login flow, JWT, refresh tokens                                           |
 | `AWS_Basics.md`       | AZs, ECS, ALB, Lambda, API Gateway, RDS / DynamoDB, SNS / EventBridge / Kinesis, idempotency, VPC / IAM      |
+| `AI_Integration.md`   | LLM basics: what an LLM is, tokens, statelessness, context window (AI integration prep)                      |
 
 `Designs/<System>/`: one folder per practised design, with a requirements file, notes, and an Excalidraw diagram plus its exported PNG. `README.md` lists every design with its main focus.
 
@@ -49,7 +50,6 @@ These are on top of `Notes-Formatting.md`:
 - **Concise, not superficial.** Remove unnecessary words, not necessary explanations. I should understand a concept from the notes alone, without going back to the source. Brief for simple concepts, fuller for complex ones.
 - **Concept sections follow What → Why → How → When:** what it is → the problem it solves → how it works, step by step → when to use it (use cases, limits, trade-offs, alternatives).
 - Teach the **why, the failure cases and how to choose**, not only definitions.
-- Questions I ask while learning go into the notes, as **Q:** / **A:** paragraphs or as an explanation in the right section.
 - Flag uncertainty instead of guessing. Before finishing, re-check that the notes are still complete and easy to revise.
 
 ## How I like to work with you
@@ -79,9 +79,10 @@ Requirements (functional / non-functional) → scale numbers + estimates → cor
 
 ## Progress
 
-Last updated 2026-11-14.
+Last updated 2026-12-13.
 
-- **Concepts done:** everything in the table above. `Concepts/` was converted to Markdown on 2026-11-14.
+- **Concepts done:** everything in the table above except `AI_Integration.md`. `AWS_Basics.md` was finished on 2026-12-13. `Concepts/` was converted to Markdown on 2026-11-14.
+- **Concepts in progress:** `AI_Integration.md`. Leave it out of formatting passes until it is finished.
 - **Designs done in depth:** Payments (UPI; ~97% done, optional: a circuit breaker for an NPCI outage and the daily-limit check), WhatsApp, Instagram feed, Rate Limiter, Uber, YouTube.
 - **Designs at first pass:** TicketMaster, Dropbox, Tinder, LeetCode.
 - **Next up**, by interview frequency (mentions across 11 prep sources, prachub.com):
@@ -94,7 +95,7 @@ Last updated 2026-11-14.
 Open gaps:
 - **WhatsApp:** group chat fan-out (descoped), the message-ordering mechanism (per-conversation sequence numbers, discussed but not designed), delivery / read receipts.
 - **Rate Limiter:** the Redis-down fail-open vs fail-closed decision is still open; the IP address field in the Redis schema is unjustified (marked "??" in the diagram).
-- **Missing from the notes, though discussed before:** ZooKeeper vs KRaft (Kafka); why fast games use UDP instead of TCP (head-of-line blocking); the GraphQL dataloader fix for N+1; SNS in `Amazon_SQS.md`.
+- **Missing from the notes, though discussed before:** ZooKeeper vs KRaft (Kafka); why fast games use UDP instead of TCP (head-of-line blocking); the GraphQL dataloader fix for N+1; SNS in `AWS_SQS.md`.
 
 ## Mistakes I made in practice
 

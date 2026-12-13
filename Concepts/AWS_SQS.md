@@ -1,29 +1,33 @@
 # Amazon SQS Notes (System Design interviews)
 
+## Table of contents
+
+- [Cheat sheet](#cheat-sheet)
+- [General definitions: idempotency vs deduplication](#general-definitions-idempotency-vs-deduplication)
+- [1. What SQS is and why it exists](#1-what-sqs-is-and-why-it-exists)
+- [2. Message lifecycle and the "commit"](#2-message-lifecycle-and-the-commit)
+- [3. Visibility timeout](#3-visibility-timeout)
+	- [3.1 Heartbeat: extending the visibility timeout while a job runs](#31-heartbeat-extending-the-visibility-timeout-while-a-job-runs)
+- [4. Standard vs FIFO queues ⭐](#4-standard-vs-fifo-queues-)
+	- [4.1 How FIFO guarantees the order](#41-how-fifo-guarantees-the-order)
+- [5. How workers pull messages: polling / batching ⭐](#5-how-workers-pull-messages-polling--batching-)
+- [6. Dead-letter queue (DLQ)](#6-dead-letter-queue-dlq)
+- [7. Delivery guarantees and idempotency ⭐](#7-delivery-guarantees-and-idempotency-)
+- [8. Concurrency and race conditions](#8-concurrency-and-race-conditions)
+- [9. Failure scenarios](#9-failure-scenarios)
+- [10. Common patterns](#10-common-patterns)
+- [11. SQS vs other services](#11-sqs-vs-other-services)
+- [12. Related notes](#12-related-notes)
+
+---
+
 **Abbreviations**
 - **DLQ:** dead-letter queue
 - **FIFO:** first in, first out
 - **SNS:** Simple Notification Service
 - **SQS:** Simple Queue Service
 
-Amazon SQS (Simple Queue Service): a managed message queue that workers pull from. Related: `Kafka.md` (log-based streaming, offsets), `Redis_Cache.md` (lighter messaging).
-
-## Contents
-
-1. What SQS is and why it exists
-2. Message lifecycle and the "commit"
-3. Visibility timeout
-   - 3.1 Heartbeat: extending the visibility timeout
-4. Standard vs FIFO queues (important)
-   - 4.1 How FIFO guarantees the order
-5. How workers pull messages: polling / batching (important)
-6. Dead-letter queue (DLQ)
-7. Delivery guarantees and idempotency (important)
-8. Concurrency and race conditions
-9. Failure scenarios
-10. Common patterns
-11. SQS vs other services
-12. Mistakes card + practice questions
+---
 
 ## Cheat sheet
 
@@ -57,8 +61,10 @@ SQS vs Kafka in one line (section 11):
 - SQS = per-message ack, retries + DLQ built in, no replay, nothing to size.
 - Kafka = replay, huge throughput, many consumer groups, you build retries.
 
-Top mistakes (section 12):
+Top mistakes:
 - Thinking receive removes the message · deleting before processing · visibility timeout shorter than the job · no DLQ · assuming no duplicates · one MessageGroupId for everything.
+
+---
 
 ## General definitions: idempotency vs deduplication
 
@@ -90,9 +96,10 @@ Each message is processed by **one** consumer. SQS is a queue: not a stream (Kaf
 
 ## 2. Message lifecycle and the "commit"
 
-**Q:** In Kafka we had a committed offset that says "this message is processed". What is the equivalent in SQS?
-
-**A:** There is **no** offset. The equivalent is DeleteMessage: you acknowledge each message **individually** by deleting it. There is no bookmark in a log: the queue simply stops returning a message once it is deleted.
+> [!NOTE]
+> **Q:** In Kafka we had a committed offset that says "this message is processed". What is the equivalent in SQS?
+>
+> **A:** There is **no** offset. The equivalent is DeleteMessage: you acknowledge each message **individually** by deleting it. There is no bookmark in a log: the queue simply stops returning a message once it is deleted.
 
 The lifecycle:
 ```
@@ -128,8 +135,6 @@ Kafka vs SQS, how acknowledgement differs:
 - Kafka commits are cumulative: committing 5 means "everything before 5 is done", so the position cannot move past a failing message.
 
 Both are at-least-once, so both need idempotent consumers.
-
-**Interview one-liner:** "SQS has no offsets. After processing, the consumer deletes the message using its receipt handle: that is the acknowledgement. If it crashes or is too slow, the visibility timeout expires and the message is redelivered, so SQS is at-least-once and the consumer must be idempotent. Unlike a Kafka partition, a failing message doesn't block the others."
 
 ---
 
@@ -173,11 +178,9 @@ Risks:
 
 **Risk of confusion:** not the same as Kafka's heartbeat. A Kafka consumer heartbeats to the **group coordinator** to stay in the group; the SQS heartbeat extends the **lease** on one message.
 
-**Interview one-liner:** "SQS has no built-in heartbeat. For long or variable jobs I keep a short visibility timeout and extend it periodically with ChangeMessageVisibility while the worker is alive; a crash stops the heartbeats so the message reappears quickly, and a slow job doesn't get duplicated."
-
 ---
 
-## 4. Standard vs FIFO queues (important)
+## 4. Standard vs FIFO queues ⭐
 
 |            | Standard                                 | FIFO                                                |
 |------------|------------------------------------------|-----------------------------------------------------|
@@ -189,9 +192,10 @@ Risks:
 
 - FIFO throughput: about 300 messages/s per API action, 3,000 with batching; a high-throughput mode raises it (check current limits).
 
-**Q:** What is the difference between a Standard and a FIFO queue? How is delivery order guaranteed in a FIFO queue?
-
-**A:** A Standard queue gives best-effort ordering and at-least-once delivery with nearly unlimited throughput. A FIFO queue guarantees the order of messages **within a message group** and de-duplicates sends, at the cost of lower throughput. How the order is kept is explained in 4.1.
+> [!NOTE]
+> **Q:** What is the difference between a Standard and a FIFO queue? How is delivery order guaranteed in a FIFO queue?
+>
+> **A:** A Standard queue gives best-effort ordering and at-least-once delivery with nearly unlimited throughput. A FIFO queue guarantees the order of messages **within a message group** and de-duplicates sends, at the cost of lower throughput. How the order is kept is explained in 4.1.
 
 ### 4.1 How FIFO guarantees the order
 
@@ -228,29 +232,31 @@ Risks, the limits of the guarantee:
 
 ---
 
-## 5. How workers pull messages: polling / batching (important)
+## 5. How workers pull messages: polling / batching ⭐
 
-**Q:** How does a worker get to know there is a message in the queue?
+> [!NOTE]
+> **Q:** How does a worker get to know there is a message in the queue?
+>
+> **A:** It does **not** get told: it **asks**. SQS is **pull-based**: the queue never pushes a message to a worker. Each worker runs a polling loop:
+> ```
+> while true:
+>     messages = sqs.ReceiveMessage(queueUrl, MaxNumberOfMessages=10, WaitTimeSeconds=20)
+>     for m in messages:
+>         process(m)
+>         sqs.DeleteMessage(queueUrl, m.receiptHandle)
+> ```
+>
+> If the queue is empty the call returns nothing (or waits, with long polling) and the worker asks again.
 
-**A:** It does **not** get told: it **asks**. SQS is **pull-based**: the queue never pushes a message to a worker. Each worker runs a polling loop:
-```
-while true:
-    messages = sqs.ReceiveMessage(queueUrl, MaxNumberOfMessages=10, WaitTimeSeconds=20)
-    for m in messages:
-        process(m)
-        sqs.DeleteMessage(queueUrl, m.receiptHandle)
-```
-
-If the queue is empty the call returns nothing (or waits, with long polling) and the worker asks again.
-
-**Q:** What is the communication channel between the worker and the queue?
-
-**A:** Plain HTTPS API calls to the SQS endpoint, made with the AWS SDK and signed with IAM (Identity and Access Management) credentials. There is **no** persistent connection and no socket the queue pushes on: each ReceiveMessage is an ordinary request / response. The "barrier" between the two is just the SQS API:
-```
-Producer ──HTTPS SendMessage──▶ SQS ◀──HTTPS ReceiveMessage── Worker
-                                 ▲
-                                 └──HTTPS DeleteMessage────── Worker
-```
+> [!NOTE]
+> **Q:** What is the communication channel between the worker and the queue?
+>
+> **A:** Plain HTTPS API calls to the SQS endpoint, made with the AWS SDK and signed with IAM (Identity and Access Management) credentials. There is **no** persistent connection and no socket the queue pushes on: each ReceiveMessage is an ordinary request / response. The "barrier" between the two is just the SQS API:
+> ```
+> Producer ──HTTPS SendMessage──▶ SQS ◀──HTTPS ReceiveMessage── Worker
+>                                  ▲
+>                                  └──HTTPS DeleteMessage────── Worker
+> ```
 
 Short polling vs long polling:
 - **Short polling:** returns immediately, even if the queue is empty. It samples only some servers, so it can return empty even when messages exist. Many empty requests (you pay per request).
@@ -271,8 +277,6 @@ Other consumers:
 
 **Why pull instead of push:** a worker asks only when it has capacity (natural **backpressure**); the queue doesn't have to track worker health or connections; a slow worker simply polls less often and its messages wait safely in the queue.
 
-**Interview one-liner:** "SQS is pull-based over plain HTTPS: workers call ReceiveMessage in a loop, usually with long polling of up to 20 seconds so empty responses and cost stay low. Send, receive and delete can each be batched up to 10 messages per call. Nothing is pushed to the workers, which gives natural backpressure."
-
 ---
 
 ## 6. Dead-letter queue (DLQ)
@@ -286,7 +290,7 @@ A normal queue designated as the destination for messages that keep failing. The
 
 ---
 
-## 7. Delivery guarantees and idempotency (important)
+## 7. Delivery guarantees and idempotency ⭐
 
 - Standard queue: **at-least-once**. Order is not guaranteed and duplicates are possible (a retry after a timeout, or a rare internal duplicate).
 - FIFO reduces duplicates caused by **producer** retries (deduplication window), but a consumer that crashes before deleting still causes a redelivery.
@@ -298,9 +302,10 @@ A normal queue designated as the destination for messages that keep failing. The
 
 ## 8. Concurrency and race conditions
 
-**Q:** Can one message be delivered to multiple workers at the same time? What about race conditions?
-
-**A:** By design **no**: when a worker receives a message, SQS hides it for the visibility timeout. But **in practice** two workers can end up processing the same message at the same time: SQS promises at-least-once, not "exactly one worker at a time".
+> [!NOTE]
+> **Q:** Can one message be delivered to multiple workers at the same time? What about race conditions?
+>
+> **A:** By design **no**: when a worker receives a message, SQS hides it for the visibility timeout. But **in practice** two workers can end up processing the same message at the same time: SQS promises at-least-once, not "exactly one worker at a time".
 
 How concurrent delivery happens:
 1. **The visibility timeout expires while worker 1 is still working** (most common):
@@ -339,8 +344,6 @@ INSERT INTO processed_events(event_id) VALUES ('evt-9001');     -- unique constr
 6. **Distributed locks only as a last resort:** slow, can expire mid-work, and need fencing tokens to be safe.
 
 **Mental model:** SQS gives **delivery** semantics (at-least-once, one visible copy at a time, but overlap is possible). **You** provide **correctness** semantics (idempotent, atomic, versioned operations) so overlapping or repeated delivery cannot corrupt data.
-
-**Interview one-liner:** "SQS hides a received message for the visibility timeout, but it is at-least-once, so the same message can still be processed concurrently if the timeout expires, a delete fails, or an internal duplicate occurs. I prevent most overlap with a proper timeout and heartbeat, and make processing safe with an atomic claim on a unique event id, optimistic locking for updates, and FIFO message groups when per-entity ordering matters."
 
 ---
 
@@ -405,51 +408,8 @@ INSERT INTO processed_events(event_id) VALUES ('evt-9001');     -- unique constr
 
 ---
 
-## 12. Mistakes card + practice questions
+## 12. Related notes
 
-| Wrong                                       | Right                                                                                  |
-|---------------------------------------------|----------------------------------------------------------------------------------------|
-| "Receiving a message removes it"            | Only DeleteMessage removes it; a receive just hides it for the visibility timeout      |
-| "SQS has offsets like Kafka"                | No offsets: the ack is deleting each message individually                              |
-| "Delete first, then process"                | Process first, then delete; otherwise a crash loses the message                        |
-| "A message is never processed twice"        | At-least-once: duplicates happen (timeout expiry, failed delete, internal duplicate)   |
-| "One visible copy means no race conditions" | Overlap still happens; use atomic claims, versions and idempotency                     |
-| "A failing message blocks the queue"        | Not in a standard queue: it reappears and the others flow. In FIFO it blocks its group |
-| "One MessageGroupId is fine"                | All messages then run one at a time; parallelism = number of group ids                 |
-| "No DLQ is needed"                          | A poison message would loop forever; always set a DLQ and alarm on it                  |
-
-Practice questions:
-
-**Q1:** A worker processes a message but crashes before deleting it. What happens next, and why is that a problem?
-
-**A:** It reappears after the visibility timeout and another worker processes it again; without idempotency you get a double side effect (two emails, two charges).
-
-**Q2:** Messages are processed twice in production and no workers are crashing. Likely cause and fix?
-
-**A:** The visibility timeout is shorter than processing time, so the message reappears mid-processing. Raise or extend the timeout (heartbeat) and make the consumer idempotent.
-
-**Q3:** How do you stop a single bad message from stalling your pipeline?
-
-**A:** A DLQ with maxReceiveCount: after that many failed receives it leaves the main queue; alert on and investigate the DLQ.
-
-**Q4:** Per-customer ordering at moderate throughput: which queue type, and what limits parallelism?
-
-**A:** FIFO with MessageGroupId = customerId. Parallelism = the number of distinct customers in flight (one message per group at a time).
-
-**Q5:** The backlog keeps growing. How do you diagnose it?
-
-**A:** Check ApproximateAgeOfOldestMessage and backlog per worker; look for slow processing, a slow downstream, too few workers, a timeout causing reprocessing, or a poison-message loop; scale workers, fix the dependency, tune the timeout.
-
-**Q6:** A job takes 5 minutes sometimes and 10 seconds other times. How do you set the visibility timeout?
-
-**A:** A short base timeout plus a heartbeat that extends it while the job runs.
-
-**Q7:** When would you choose Kafka over SQS?
-
-**A:** Replay or reprocessing, many independent consumers of the same stream, very high throughput, or per-key ordering at scale.
-
-**Q8:** Design the email-sending path of a notification system with SQS. Failure modes?
-
-**A:** API → SQS (with a dedup / idempotency key) → email workers → provider. Failure modes: duplicate sends (idempotency key), provider outage (backoff + DLQ), poison messages (DLQ + alarm), timeout shorter than the send (extend it), spikes (queue buffers, scale workers).
-
-**Interview one-liner:** "SQS is a managed work queue: a consumer receives a message, it becomes invisible for the visibility timeout, and it must be explicitly deleted, otherwise it reappears. That gives at-least-once delivery, so consumers must be idempotent. I'd add a DLQ for poison messages, use long polling, autoscale on backlog and oldest-message age, and use FIFO with a message group id only when per-key ordering is needed."
+- [`Kafka.md`](Kafka.md): log-based streaming, offsets, consumer groups; Kafka vs SQS / SNS
+- [`Redis_Cache.md`](Redis_Cache.md): lighter messaging with Redis
+- [`AWS_Basics.md`](AWS_Basics.md): SNS, EventBridge and Kinesis, and the rest of the AWS stack

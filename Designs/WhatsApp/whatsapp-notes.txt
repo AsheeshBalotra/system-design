@@ -189,7 +189,7 @@ Q: If we use Redis (LPUSH pending:user_X <message>) to solve the per-user lookup
 A: NO — Redis alone WILL lose the message in both scenarios. Two distinct risks:
 
    1. RAM/EVICTION RISK:
-      Redis has an eviction policy (LRU/LFU, Redis_Cache.md Sec 10.2) that
+      Redis has an eviction policy (LRU/LFU, Redis_Cache.md Sec 9.2) that
       kicks in under memory pressure. A pending:user_X list sitting for DAYS
       while offline could get EVICTED entirely if Redis needs the memory for
       something else — and here, eviction means the message is GONE FOREVER,
