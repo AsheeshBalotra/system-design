@@ -250,18 +250,30 @@ Common status codes:
 Success (2xx)
     200 OK: The request was successful
     201 Created: The request was successful and a new resource was created
+    202 Accepted: Accepted, but processed later (a queued job)
+    204 No Content: Successful, nothing to return
 Moved (3xx)
     301 Moved Permanently: The requested resource has been moved permanently
     302 Found: The requested resource has been moved temporarily
+    304 Not Modified: The cached copy is still valid
 Client Error (4xx)
+    400 Bad Request: Malformed request (bad JSON, missing field)
     404 Not Found: The requested resource was not found
     401 Unauthorized: The request requires authentication
     403 Forbidden: The server understood the request but refuses to authorize it
+    408 Request Timeout: The client was too slow sending the request
+    409 Conflict: The request clashes with the current state (a duplicate create)
+    413 Payload Too Large: The body is over the size limit
+    422 Unprocessable Content: Well-formed, but the values are invalid
     429 Too Many Requests: The client has sent too many requests in a given amount of time
 Server Error (5xx)
     500 Server Error: The server encountered an error
     502 Bad Gateway: The server received an invalid response from the upstream server
+    503 Service Unavailable: Overloaded or down for maintenance (may send Retry-After)
+    504 Gateway Timeout: A proxy gave up waiting for the server behind it
 ```
+- **The first digit says who failed:** 4xx the caller, so sending the same request again fails again (except 429, after waiting). 5xx the server, so a retry with backoff may work.
+- **401 vs 403:** 401 is "who are you?" (log in, then retry). 403 is "I know who you are, and you cannot do this" (logging in again does not help).
 
 **The two properties interviewers test: safe and idempotent (important).** This is the SDE2-level part.
 - **Safe** = doesn't modify data (read-only).

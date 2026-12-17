@@ -14,7 +14,8 @@
 - [7. Real-world flow (YouTube video search)](#7-real-world-flow-youtube-video-search)
 - [8. SDE2 topics ⭐](#8-sde2-topics-)
 - [9. CQRS (Command Query Responsibility Segregation) ⭐](#9-cqrs-command-query-responsibility-segregation-)
-- [10. Related notes](#10-related-notes)
+- [10. Vector search and hybrid search](#10-vector-search-and-hybrid-search)
+- [11. Related notes](#11-related-notes)
 
 ---
 
@@ -33,6 +34,7 @@
 - Analyzer (char filters → tokenizer → token filters) runs at index time **and** at query time, so "Running" matches "run" (section 4).
 - text = analyzed, for word search · keyword = stored as-is, for exact filters / aggregations / sorting (section 4).
 - Relevance = BM25: frequent in the doc, rare across docs, short field → higher score (section 5).
+- Vector search: a `dense_vector` field with an HNSW index (from Lucene), kNN plus BM25 in one query. You still create the embeddings (section 10).
 - Query = must (scored text match) + filter (yes/no, cached, no score) + size (section 6).
 - Sync: DB → CDC (change data capture) → Kafka → indexer (idempotent upserts, version check, DLQ (dead-letter queue), backfill). Eventually consistent (~1 s) (section 8).
 - Mapping change = reindex into v2 + switch an alias → zero downtime. Deep paging → search_after (section 8).
@@ -47,6 +49,9 @@ An open-source, distributed **search engine** (made by the company Elastic), bui
 - You send it JSON documents and search them over a REST API.
 - It is software you run, **not** an AWS product. AWS's managed version is Amazon OpenSearch Service (a fork of Elasticsearch 7.10); the concepts and most APIs are the same.
 - It is a **secondary** store: a fast, searchable **copy** of data whose source of truth lives elsewhere (Postgres / DynamoDB).
+- **Lucene** is the Java search library that does the work on one machine: the inverted index, BM25 and HNSW. It has no cluster and no API.
+- **Elasticsearch** is the distributed server around Lucene: a REST API, nodes, shards and replicas. Each shard is one Lucene index. Solr is another server built on Lucene.
+- **Owners:** Elasticsearch is made by the company Elastic and sold as Elastic Cloud. OpenSearch is the fork started by AWS, now run under the Linux Foundation. Lucene belongs to the Apache Software Foundation.
 
 **Input = JSON documents only:**
 - You send each record as a JSON document over HTTP (one at a time, or many at once with the `_bulk` API).
@@ -183,6 +188,9 @@ BM25 is an improved TF-IDF (term frequency–inverse document frequency). A docu
 
 Business signals (views, recency, personalization) are mixed in with a custom scoring function (`function_score`) or a machine-learning re-ranker.
 
+- **Postgres full-text search** ranks with `ts_rank`, the same idea with a different formula. True BM25 in Postgres needs an extension.
+- **In RAG,** BM25 is the keyword half of hybrid search (section 9.1 of `AI_Integration.md`).
+
 ---
 
 ## 6. A sample search request
@@ -227,7 +235,7 @@ It shows the three pieces of a typical search query:
 7. **Autocomplete** = edge n-grams or the completion suggester. **Typo tolerance** = fuzzy matching.
 8. **Cluster health:** green = all shards allocated | yellow = some replicas missing | red = a primary shard missing. Run 3 dedicated master-eligible nodes so a quorum exists (avoids split brain).
 9. **Resources:** memory and disk hungry. Keep the JVM heap under ~31 GB and leave the rest of RAM to the OS file cache. Scale by adding nodes (and replicas for reads).
-10. **Avoid for:** small data or a minor search feature → Postgres full-text search (tsvector); lookup by ID → DB / Redis; analytics over huge data → a warehouse; meaning-based search → vector search (often combined with keyword = "hybrid").
+10. **Avoid for:** small data or a minor search feature → Postgres full-text search (tsvector); lookup by ID → DB / Redis; analytics over huge data → a warehouse. Meaning-based search is possible too (section 10).
 
 ---
 
@@ -263,6 +271,21 @@ Clarifications:
 
 ---
 
-## 10. Related notes
+## 10. Vector search and hybrid search
+
+RAG needs keyword search and vector search together, and Elasticsearch can do both. The design choice is in section 9.4 of `AI_Integration.md`.
+
+- **Vector field:** a `dense_vector` field holds one embedding per document, and a kNN query returns the nearest ones. The index is HNSW, from Lucene (section 8.3 of `AI_Integration.md`).
+- **Embeddings come from outside:** Elasticsearch does not create them. The indexing worker calls the embedding model and writes the vector. Newer versions can call a model through a built-in inference feature, but the model is still a separate service.
+- **One chunk, three kinds of field:** `text` (analyzed, for BM25), `dense_vector` (for kNN) and `keyword` metadata such as `user_id` (an exact filter, section 4.1).
+- **Hybrid query:** run BM25 and kNN in one request and merge by rank fusion. Recent versions have this built in.
+- **Filters:** a filter given inside the kNN query is applied during the search, not after it, so the post-filter trap does not apply (section 8.4 of `AI_Integration.md`).
+- **Same limits as before:** a new chunk is searchable after the refresh (about 1 second), a delete must reach the index, and it stays a secondary store (section 8).
+- **OpenSearch** has the same features through its k-NN feature (section 11 of `AWS_Basics.md`).
+
+---
+
+## 11. Related notes
 
 - [`databases.md`](databases.md): CDC (section 17) and how one write reaches the search index (section 18)
+- [`AI_Integration.md`](AI_Integration.md): RAG, where keyword and vector search meet (section 9)

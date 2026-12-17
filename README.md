@@ -55,10 +55,12 @@ A suggested reading order, from top to bottom.
 | Caching | [Redis_Cache](Concepts/Redis_Cache.md) | Redis data types, cluster, failover, distributed locks, caching strategies |
 | Messaging | [Kafka](Concepts/Kafka.md) | Partitions, consumer groups, durability, delivery guarantees, idempotency |
 | Messaging | [AWS_SQS](Concepts/AWS_SQS.md) | Visibility timeout, FIFO queues, dead-letter queues, failure scenarios |
-| Search | [ElasticSearch](Concepts/ElasticSearch.md) | Inverted indexes, relevance scoring, keeping search in sync, CQRS |
+| Search | [ElasticSearch](Concepts/ElasticSearch.md) | Inverted indexes, relevance scoring, vector search, keeping search in sync, CQRS |
 | Security | [TLS_JWT_Security](Concepts/TLS_JWT_Security.md) | Encryption, hashing, signatures, the TLS handshake, login flow, JWT, refresh tokens |
-| AWS | [AWS_Basics](Concepts/AWS_Basics.md) | Region vs AZ, Docker image vs container vs VM, ECS tasks and services, stateless vs stateful, ALB, auto scaling, EC2 vs Fargate, Lambda vs ECS, API Gateway, CloudFront, RDS / Aurora vs DynamoDB, SNS / EventBridge / Kinesis / Step Functions, outbox, idempotency, VPC, security groups, IAM roles and ARNs |
-| AI | [AI_Integration](Concepts/AI_Integration.md) | What an LLM is, tokens, statelessness, context window (grows as lessons are added) |
+| AWS | [AWS_Basics](Concepts/AWS_Basics.md) | Region vs AZ, Docker image vs container vs VM, ECS tasks and services, stateless vs stateful, ALB, auto scaling, EC2 vs Fargate, Lambda vs ECS, API Gateway, CloudFront, RDS / Aurora vs DynamoDB, SNS / EventBridge / Kinesis / Step Functions, outbox, idempotency, VPC, security groups, IAM roles and ARNs, OpenSearch |
+| AI | [AI_Integration](Concepts/AI_Integration.md) | LLM basics, calling an LLM, RAG, vector search, hybrid search and reranking (grows as lessons are added) |
+| AI | [AI_Integration_Progress](Concepts/AI_Integration_Progress.md) | Module and lesson progress for the AI notes |
+| Servers | [Servers_Connections](Concepts/Servers_Connections.md) | Ports, sockets, threads, blocking vs event loop, Tomcat / Spring / Node, connection pools, SSE streaming, sizing a chat server |
 
 ## Designs
 

@@ -36,7 +36,8 @@
 	- [10.3 Security groups: which resource may talk to which](#103-security-groups-which-resource-may-talk-to-which)
 	- [10.4 Identity and Access Management: roles, policies and Amazon Resource Names](#104-identity-and-access-management-roles-policies-and-amazon-resource-names)
 	- [10.5 How the network and identity layers fit together](#105-how-the-network-and-identity-layers-fit-together)
-- [11. Related notes](#11-related-notes)
+- [11. Search: Amazon OpenSearch Service](#11-search-amazon-opensearch-service)
+- [12. Related notes](#12-related-notes)
 
 ---
 
@@ -1083,7 +1084,18 @@ Roles in what we already use:
 
 ---
 
-## 11. Related notes
+## 11. Search: Amazon OpenSearch Service
+
+- **What:** AWS's managed OpenSearch, the fork of Elasticsearch 7.10 (section 1 of `ElasticSearch.md`). AWS runs the cluster and its patching and backups. I create an index and send JSON documents.
+- **A secondary store:** the database stays the source of truth, and a change feed (CDC, then a queue or Kafka, then an indexer) fills the search index, so it is eventually consistent (section 8 of `ElasticSearch.md`).
+- **Used for:** full-text search, filters and facets, log analytics, and vector search through its k-NN feature.
+- **For RAG:** it is option B in section 9.4 of `AI_Integration.md`, with keyword and vector search in one engine.
+- **Where it sits:** like a database, in private subnets behind security groups (section 10).
+- **Vs the other stores:** DynamoDB cannot search inside text, and RDS Postgres full-text search is enough for a small feature. Use OpenSearch when search is a main feature.
+
+---
+
+## 12. Related notes
 
 - [`AWS-local.md`](../AWS-local.md): roadmap for practising these services on localhost with one project
 - [`AWS_SQS.md`](AWS_SQS.md): SQS lifecycle, visibility timeout, first-in-first-out (FIFO) queues, DLQ, idempotency
@@ -1092,3 +1104,4 @@ Roles in what we already use:
 - [`Kafka.md`](Kafka.md): partitions, consumer groups, delivery guarantees, SNS + SQS fan-out
 - [`networking.md`](networking.md): load balancers and API gateway
 - [`TLS_JWT_Security.md`](TLS_JWT_Security.md): user login and JWTs, the layer IAM does not cover
+- [`ElasticSearch.md`](ElasticSearch.md): inverted index, relevance, vector search, keeping search in sync

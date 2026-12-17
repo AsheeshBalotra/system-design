@@ -17,20 +17,22 @@ My HLD (system design) notes for SDE 2 interviews. This file gives every new ses
 
 `Concepts/`: one Markdown file per topic, in the `Notes-Formatting.md` style.
 
-| File                  | Covers                                                                                                       |
-|-----------------------|--------------------------------------------------------------------------------------------------------------|
-| `HLD-Category.md`     | the 10 problem categories, the techniques for each, and which design folder covers each                      |
-| `numbers.md`          | capacity estimation, latency numbers, per-resource capacity, base62, throughput / bandwidth / Little's Law   |
-| `networking.md`       | approach, HTTP, REST / GraphQL / gRPC, CDN (section 9), SSE / WebSocket / WebRTC, load balancer, API gateway |
-| `databases.md`        | ACID, WAL, indexes, SQL vs NoSQL, DynamoDB, S3, replication, sharding, IDs, 2PC, CDC, geohash, SQL querying  |
-| `Cassandra.md`        | wide-column stores: partition / sort keys, replication, consistency, Cassandra vs DynamoDB                   |
-| `Redis_Cache.md`      | Redis types, cluster, Redis in system design, distributed locks, caching (section 9)                         |
-| `Kafka.md`            | partitions, consumer groups, durability, delivery guarantees, idempotency, Kafka vs SQS / SNS                |
-| `AWS_SQS.md`          | SQS lifecycle, visibility timeout, Standard vs FIFO, DLQ, idempotency (SNS still to be added)                |
-| `ElasticSearch.md`    | inverted index, analysis, relevance, keeping search in sync, CQRS                                            |
-| `TLS_JWT_Security.md` | crypto definitions, TLS handshake, login flow, JWT, refresh tokens                                           |
-| `AWS_Basics.md`       | AZs, ECS, ALB, Lambda, API Gateway, RDS / DynamoDB, SNS / EventBridge / Kinesis, idempotency, VPC / IAM      |
-| `AI_Integration.md`   | LLM basics: what an LLM is, tokens, statelessness, context window (AI integration prep)                      |
+| File                         | Covers                                                                                                              |
+|------------------------------|---------------------------------------------------------------------------------------------------------------------|
+| `HLD-Category.md`            | the 10 problem categories, the techniques for each, and which design folder covers each                             |
+| `numbers.md`                 | capacity estimation, latency numbers, per-resource capacity, base62, throughput / bandwidth / Little's Law          |
+| `networking.md`              | approach, HTTP, REST / GraphQL / gRPC, CDN (section 9), SSE / WebSocket / WebRTC, load balancer, API gateway        |
+| `databases.md`               | ACID, WAL, indexes, SQL vs NoSQL, DynamoDB, S3, replication, sharding, IDs, 2PC, CDC, geohash, SQL querying         |
+| `Cassandra.md`               | wide-column stores: partition / sort keys, replication, consistency, Cassandra vs DynamoDB                          |
+| `Redis_Cache.md`             | Redis types, cluster, Redis in system design, distributed locks, caching (section 9)                                |
+| `Kafka.md`                   | partitions, consumer groups, durability, delivery guarantees, idempotency, Kafka vs SQS / SNS                       |
+| `AWS_SQS.md`                 | SQS lifecycle, visibility timeout, Standard vs FIFO, DLQ, idempotency (SNS still to be added)                       |
+| `ElasticSearch.md`           | inverted index, analysis, relevance, vector search, keeping search in sync, CQRS                                    |
+| `TLS_JWT_Security.md`        | crypto definitions, TLS handshake, login flow, JWT, refresh tokens                                                  |
+| `AWS_Basics.md`              | AZs, ECS, ALB, Lambda, API Gateway, RDS / DynamoDB, SNS / EventBridge / Kinesis, idempotency, VPC / IAM, OpenSearch |
+| `AI_Integration.md`          | LLM calls, RAG, vector search, hybrid search (AI integration prep)                                                  |
+| `AI_Integration_Progress.md` | module and lesson progress for the AI integration notes                                                             |
+| `Servers_Connections.md`     | ports, sockets, threads, blocking vs event loop, Tomcat / Spring / Node, pools, SSE, chat server sizing             |
 
 `Designs/<System>/`: one folder per practised design, with a requirements file, notes, and an Excalidraw diagram plus its exported PNG. `README.md` lists every design with its main focus.
 

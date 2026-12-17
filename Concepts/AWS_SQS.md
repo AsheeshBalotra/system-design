@@ -11,7 +11,7 @@
 - [4. Standard vs FIFO queues ⭐](#4-standard-vs-fifo-queues-)
 	- [4.1 How FIFO guarantees the order](#41-how-fifo-guarantees-the-order)
 - [5. How workers pull messages: polling / batching ⭐](#5-how-workers-pull-messages-polling--batching-)
-- [6. Dead-letter queue (DLQ)](#6-dead-letter-queue-dlq)
+- [6. Dead-letter queue (DLQ) ⭐](#6-dead-letter-queue-dlq-)
 - [7. Delivery guarantees and idempotency ⭐](#7-delivery-guarantees-and-idempotency-)
 - [8. Concurrency and race conditions](#8-concurrency-and-race-conditions)
 - [9. Failure scenarios](#9-failure-scenarios)
@@ -48,7 +48,7 @@ Visibility timeout, default 30 s, up to 12 h (section 3):
 - Extend with ChangeMessageVisibility for long jobs. For Lambda consumers AWS suggests at least 6× the function timeout.
 
 DLQ (dead-letter queue) (section 6):
-- After maxReceiveCount failed receives the message moves to the DLQ. Alarm on DLQ depth; fix; redrive. Give the DLQ longer retention.
+- After **maxReceiveCount** failed receives the message moves to the DLQ. Alarm on DLQ depth; fix; redrive. Give the DLQ longer retention.
 
 Concurrency (section 8):
 - By design one visible copy at a time, but the timeout can expire, a delete can fail, or an internal duplicate can occur.
@@ -120,17 +120,17 @@ Delete, THEN process  → at-most-once (crash in between → the message is LOST
 
 **If a message is never deleted:** nothing special has to fail.
 - When the visibility timeout expires it becomes visible again and another worker receives it.
-- Each receive increments ApproximateReceiveCount; when that passes maxReceiveCount, SQS moves the message to the DLQ.
+- Each receive increments ApproximateReceiveCount; when that passes **maxReceiveCount**, SQS moves the message to the DLQ.
 
 Kafka vs SQS, how acknowledgement differs:
 
-|                              | Kafka                                                     | SQS                                                    |
-|------------------------------|-----------------------------------------------------------|--------------------------------------------------------|
-| Unit of acknowledgement      | An **offset** in a partition (cumulative)                 | **One** message, deleted by its receipt handle         |
-| Where "done" is recorded     | `__consumer_offsets` (a position per group and partition) | In the queue itself: the message is simply removed     |
-| If one message keeps failing | Everything behind it in that partition waits              | The message reappears; **other** messages keep flowing |
-| Replay                       | Yes (reset the offset)                                    | No (deleted = gone)                                    |
-| Retries / DLQ                | You build them (retry topics, dead-letter topic)          | Built in (visibility timeout, maxReceiveCount, DLQ)    |
+|                              | Kafka                                                     | SQS                                                     |
+|------------------------------|-----------------------------------------------------------|---------------------------------------------------------|
+| Unit of acknowledgement      | An **offset** in a partition (cumulative)                 | **One** message, deleted by its receipt handle          |
+| Where "done" is recorded     | `__consumer_offsets` (a position per group and partition) | In the queue itself: the message is simply removed      |
+| If one message keeps failing | Everything behind it in that partition waits              | The message reappears; **other** messages keep flowing  |
+| Replay                       | Yes (reset the offset)                                    | No (deleted = gone)                                     |
+| Retries / DLQ                | You build them (retry topics, dead-letter topic)          | Built in (visibility timeout, **maxReceiveCount**, DLQ) |
 
 - Kafka commits are cumulative: committing 5 means "everything before 5 is done", so the position cannot move past a failing message.
 
@@ -279,14 +279,16 @@ Other consumers:
 
 ---
 
-## 6. Dead-letter queue (DLQ)
+## 6. Dead-letter queue (DLQ) ⭐
 
-A normal queue designated as the destination for messages that keep failing. The source queue has a **redrive policy**: after a message has been received maxReceiveCount times without being deleted, SQS moves it to the DLQ.
+A normal queue designated as the destination for messages that keep failing. The source queue has a **redrive policy**: after a message has been received **maxReceiveCount** times without being deleted, SQS moves it to the DLQ.
 - **Purpose:** stop **poison messages** (messages that always fail) from looping forever and wasting workers.
 - **Practice:** alarm on DLQ depth → inspect and fix the cause → **redrive** messages back to the source queue.
 - Give the DLQ a **longer** retention than the source queue (the message's age is measured from its original send time).
 - A FIFO queue needs a FIFO DLQ. The DLQ must live in the same account and region.
-- **Risk:** set maxReceiveCount high enough that a short downstream outage doesn't push healthy messages into the DLQ.
+
+> [!WARNING]
+> Set **maxReceiveCount** high enough that a short downstream outage (such as the LLM provider being down) does not push healthy messages into the DLQ. While the downstream is down, pause the consumers so receive counts stop rising, and redrive the DLQ afterwards.
 
 ---
 
@@ -365,7 +367,7 @@ INSERT INTO processed_events(event_id) VALUES ('evt-9001');     -- unique constr
    - What happens: the stale handle may not remove the message, so it can be processed again.
    - Do: use the most recent receipt handle; keep timeouts above processing time.
 6. **A poison message that always fails.**
-   - What happens: never deleted → reappears until maxReceiveCount → DLQ.
+   - What happens: never deleted → reappears until **maxReceiveCount** → DLQ.
    - Result: other messages are unaffected (unlike a Kafka partition). Alarm on the DLQ.
 7. **A batch delete (up to 10) partly fails.**
    - What happens: some messages are deleted, others are not.
@@ -375,7 +377,7 @@ INSERT INTO processed_events(event_id) VALUES ('evt-9001');     -- unique constr
    - Do: use partial batch responses (ReportBatchItemFailures) so only the failed messages return.
 9. **The downstream is down.**
    - What happens: every message fails and reappears, burning toward the DLQ.
-   - Do: back off with ChangeMessageVisibility, add a circuit breaker, pause consumers; raise maxReceiveCount so an outage does not flood the DLQ.
+   - Do: back off with ChangeMessageVisibility, add a circuit breaker, pause consumers; raise **maxReceiveCount** so an outage does not flood the DLQ.
 10. **FIFO queue: one message in a group fails.**
     - What happens: that group is **blocked** until it succeeds or moves to the DLQ; other groups continue.
     - Do: choose group ids carefully; configure a DLQ.
